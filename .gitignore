@@ -1,0 +1,34 @@
+*.iml
+.DS_Store
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+/.idea/
+/build/
+/captures/
+local.properties
+
+/h5/node_modules/
+/h5/dist/
+/h5/packages/*/node_modules/
+# WeChat DevTools files can contain a local AppID or developer preferences.
+/h5/project.config.json
+/h5/project.private.config.json
+
+# Gradle packages the current H5 build from h5/dist/build/h5.
+/app/src/main/assets/
+/app/src/main/h5-overrides/
+
+# Local design drafts and APK investigation notes.
+/docs/superpowers/
+/docs/apk-reference.md
+
+*.apk
+*.aab
+*.idsig
+*.keystore
+*.jks
+.env
+.env.*
+!.env.example
