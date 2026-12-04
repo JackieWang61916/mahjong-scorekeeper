@@ -1,31 +1,72 @@
 # 国标麻将计分器
 
-`android-wrapper` 是 Android Studio 工程根目录。
+**简体中文** · [English](README.en.md)
 
-- `app/` 包含 Android 外壳和 WebView 入口。
-- `h5/src/core/` 管理对局的 JSON 数据模型、盘分结算和排名。它只接收和返回数据，可独立于 Vue 和 uni-app 运行。
-- `h5/src/adapters/` 封装本地存储、导航和提示。Android WebView 与微信小程序通过 uni-app 使用各端实现。
-- `h5/src/pages/` 和 `h5/src/components/` 是两端共用的页面与组件。
-- `h5/packages/rules-core/` 包含可独立测试的麻将规则核心。
+一款面向四人国标麻将赛事的计分工具。逐盘记录和牌方式、番数及番种，随时查看四家累计分和名次。Android 和微信小程序共用同一套 uni-app 页面与计分逻辑。
 
-## 构建 Android
+[使用方式](#使用方式) · [构建与预览](#构建与预览) · [项目结构](#项目结构) · [数据与测试](#数据与测试)
 
-项目默认使用 Android Studio 中的 **iPhone 18 Pro Max** 竖屏 AVD 预览和验证（Android，1320 × 2868，480 dpi）。
+## 使用方式
 
-安装 Node.js 和 npm 后，用 Android Studio 打开本目录，选择该设备并运行 `app`。Gradle 会读取 `h5/package-lock.json` 安装依赖并生成 H5，再将产物打进 APK。
+1. 在首页点「新建对局」，填写四位选手姓名，再点「开始」。
+2. 按盘序点「计分」，录入点和、自摸或荒庄。可以手动填番数、选择番种备注，或给各家填写调整分。
+3. 查看每盘得分、累计分、名次及追分策略。退出页面后，可以从「历史对局」继续未完成的对局。
 
-```powershell
-.\gradlew.bat :app:assembleDebug
-```
+记分表按 **16 盘** 展开，多番种备注分行显示。首页「历史对局」下方的 **English / 中文** 按钮用于切换界面语言。
 
-生成的页面位于 `h5/dist/build/h5/`，需要调整页面时编辑 `h5/src/`。
+## 构建与预览
 
-## 单独调试前端
+以下命令均在仓库根目录执行。前端构建和测试使用 Node.js 与 npm，已在 Node.js 24 下验证。
 
-```powershell
+| 平台 | 构建命令 | 产物 |
+| --- | --- | --- |
+| Android（Windows） | `.\gradlew.bat :app:assembleDebug` | `app/build/outputs/apk/debug/app-debug.apk` |
+| 微信小程序 | `npm --prefix h5 run build:mp-weixin` | `h5/dist/build/mp-weixin/` |
+| H5 | `npm --prefix h5 run build:h5` | `h5/dist/build/h5/` |
+
+### Android
+
+用 Android Studio 打开仓库根目录并同步 Gradle，安装 Android SDK 37。项目配置的 Gradle 守护进程使用 JDK 25，Android 模块使用 Java 17 工具链。应用最低支持 Android 8.0（API 26）。
+
+执行上表的 Android 命令时，Gradle 会按锁文件安装前端依赖、构建网页资源，再打包到 APK。可以直接在 Android Studio 运行 `app`，也可以将调试 APK 拷贝到真机安装。macOS 或 Linux 使用 `./gradlew :app:assembleDebug`。
+
+### 微信小程序与 H5
+
+```bash
 npm --prefix h5 ci
-npm --prefix h5 run dev:h5
-npm --prefix h5 run typecheck
+npm --prefix h5 run build:mp-weixin
 ```
 
-微信小程序可运行 `npm --prefix h5 run build:mp-weixin`，再用微信开发者工具导入 `h5/dist/build/mp-weixin/`。Android 应用将页面加载自 WebView 本地站点，对局数据保存在当前设备。
+构建成功后，在微信开发者工具中导入整个 `h5/dist/build/mp-weixin/` 目录。仓库的微信配置使用游客占位 AppID，实际项目可在自己的开发环境配置 AppID。
+
+本地预览网页时，运行 `npm --prefix h5 run dev:h5`，打开终端显示的地址。
+
+## 项目结构
+
+| 目录 | 内容 |
+| --- | --- |
+| [`app/`](app/) | Android 壳、WebView 加载入口和 APK 打包配置 |
+| [`h5/src/core/`](h5/src/core/) | 对局模型、单盘结算、累计分、名次和番种文案 |
+| [`h5/src/adapters/`](h5/src/adapters/) | 本地存储、导航和语言偏好 |
+| [`h5/src/pages/`](h5/src/pages/) 与 [`h5/src/components/`](h5/src/components/) | 首页、计分页、历史对局和共用组件 |
+| [`h5/packages/rules-core/`](h5/packages/rules-core/) | 独立的牌型规则模块及其测试 |
+
+## 数据与测试
+
+对局名、选手姓名、分数和语言偏好存放在当前客户端。Android、微信小程序和浏览器的存档各自独立，应用没有对局同步服务。公开仓库中的测试使用虚构玩家、构造牌面和模拟存储。
+
+安装前端依赖后，可运行类型检查与计分回归测试。
+
+```bash
+npm --prefix h5 run typecheck
+npm --prefix h5 run test:matches
+```
+
+牌型规则模块也可以单独测试。
+
+```bash
+npm --prefix h5/packages/rules-core ci
+npm --prefix h5/packages/rules-core test
+```
+
+界面图标来自 [Master Icons](https://github.com/master-co/icons)，授权声明见 [master-icons-LICENSE.txt](h5/src/static/master-icons-LICENSE.txt)。
