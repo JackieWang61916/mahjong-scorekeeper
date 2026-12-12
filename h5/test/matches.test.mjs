@@ -14,7 +14,7 @@ const {
   emptyRound, fanName, formatTimestamp, newMatchRecord, rankedPlayers, recordRound, resetMatchScores,
   roundChanges, scoreSummary, startMatchRecord, undoLastRound,
 } = await vite.ssrLoadModule('/src/core/matches.ts')
-const { emptyMatch, loadMatches, updateMatch } = await vite.ssrLoadModule('/src/adapters/storage.ts')
+const { emptyMatch, createMatch, loadMatches, updateMatch } = await vite.ssrLoadModule('/src/android/storage.ts')
 
 test('新对局按北京时间的年月日和时分命名，同分钟对局各有自己的 ID', () => {
   const now = Date.UTC(2026, 11, 31, 16, 4, 20)
@@ -102,12 +102,16 @@ test('旧存档可继续计分，重复保存更新原对局，保留其他对�
     id: 'legacy-a', name: '旧对局', createdAt: 1000, startTime: 1100,
     names: ['甲', '乙', '丙', '丁'], records: [{ fan: 8, winner: 1, discarder: 3, draw: false }],
   }
-  const cache = { [key]: [legacy] }
-  globalThis.uni = {
-    getStorageSync: (storageKey) => cache[storageKey],
-    setStorageSync: (storageKey, value) => { cache[storageKey] = value },
-  }
-  t.after(() => { delete globalThis.uni })
+  let raw = JSON.stringify({ type: 'object', data: [legacy] })
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem(k) { assert.equal(k, key); return raw },
+    setItem(k, value) { assert.equal(k, key); raw = value },
+  } })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else delete globalThis.localStorage
+  })
 
   const [loaded] = loadMatches()
   assert.equal(loaded.name, legacy.name)
@@ -115,8 +119,7 @@ test('旧存档可继续计分，重复保存更新原对局，保留其他对�
   assert.deepEqual(loaded.records[0].adjustments, [0, 0, 0, 0])
   assert.deepEqual(roundChanges(loaded.records[0]), [-8, 32, -8, -16])
 
-  const other = newMatchRecord('table-b', 1300)
-  updateMatch(other)
+  const other = createMatch()
   const next = recordRound(loaded, 1, { ...emptyRound(), draw: true }, 1400)
   updateMatch(next)
   updateMatch(next)

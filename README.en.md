@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-A bilingual scorekeeper for four-player Mahjong Competition Rules (MCR) matches on Android and WeChat Mini Program. Record discard wins, self-draws, and draws across 16 hands. The scoreboard tracks totals and rankings, and **Chase** shows how many fan each player needs to overtake a rival.
+A bilingual Android scorekeeper for four-player Mahjong Competition Rules (MCR) matches. Record discard wins, self-draws, and draws across 16 hands. The scoreboard tracks totals and rankings, and **Chase** shows how many fan each player needs to overtake a rival.
 
 [Download the Android debug build](https://github.com/JackieWang61916/mahjong-scorekeeper/releases) · Android 8.0 or later · Matches are saved on your device
 
@@ -24,44 +24,36 @@ The scoreboard shows shared ranks for ties and includes a **Chase** view for com
 
 ## Build and run
 
-Run these commands from the repository root. The shared interface builds and tests use Node.js and npm and have been verified with Node.js 24.
+This repository maintains the Android app only. The APK bundles the interface from `h5/` and loads it locally in an Android WebView. The app version is defined in `app/build.gradle.kts`.
 
-| Target | Build command | Output |
-| --- | --- | --- |
-| Android debug build (Windows) | `.\gradlew.bat :app:assembleDebug` | `app/build/outputs/apk/debug/app-debug.apk` |
-| WeChat Mini Program | `npm --prefix h5 run build:mp-weixin` | `h5/dist/build/mp-weixin/` |
-| H5 | `npm --prefix h5 run build:h5` | `h5/dist/build/h5/` |
+### Build the APK
 
-### Android
+Open the repository root in Android Studio and install Android SDK Platform 37. Gradle uses a JetBrains JDK 25 daemon and a Java 17 compilation toolchain. The interface build requires Node.js and npm and has been tested with Node.js 24.
 
-Open the repository root in Android Studio, install Android SDK Platform 37, and sync Gradle. Run the `app` configuration on a device or emulator with API level 26 or newer. The project configures a JetBrains JDK 25 Gradle daemon and a Java 17 compilation toolchain.
+From the repository root, run the command for your system. Gradle installs the locked dependencies, builds the interface in `app/build/generated/androidH5/`, and packages it into the APK.
 
-Gradle installs the JavaScript dependencies, builds the Android interface in `app/build/generated/androidH5/` separately from the browser build, and bundles it in the APK. The Android app serves those assets locally in a WebView. On macOS or Linux, build the debug APK with `./gradlew :app:assembleDebug`.
+| System | Build command |
+| --- | --- |
+| Windows | `.\gradlew.bat :app:assembleDebug` |
+| macOS / Linux | `./gradlew :app:assembleDebug` |
 
-### WeChat Mini Program
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. You can also run the `app` configuration in Android Studio on a device or emulator with Android 8.0 (API 26) or later.
 
-```powershell
-npm --prefix h5 ci
-npm --prefix h5 run build:mp-weixin
-```
+### Preview the scoreboard locally
 
-Import `h5/dist/build/mp-weixin/` in WeChat DevTools. The checked-in manifest uses the guest AppID. Use your own AppID when setting up a registered Mini Program project.
-
-### Browser development
-
-```powershell
+```bash
 npm --prefix h5 ci
 npm --prefix h5 run dev:h5
 ```
 
-Open the local URL printed by the development server.
+Open the URL printed in the terminal. The browser preview and the Android app use separate local storage.
 
 ## Project layout
 
 | Path | Contents |
 | --- | --- |
 | [`app/`](app/) | Android app and WebView entry point |
-| [`h5/src/pages/`](h5/src/pages/) and [`h5/src/components/`](h5/src/components/) | Shared Vue and uni-app interface |
+| [`h5/src/pages/`](h5/src/pages/) and [`h5/src/components/`](h5/src/components/) | Vue and uni-app interface for the WebView |
 | [`h5/src/core/`](h5/src/core/) | Match data model, hand settlement, totals, and rankings |
 | [`h5/src/android/`](h5/src/android/) | Android input, history rendering, and archive validation |
 | [`h5/src/adapters/`](h5/src/adapters/) | Platform storage, navigation, feedback, and language preferences |
@@ -69,7 +61,7 @@ Open the local URL printed by the development server.
 
 ## Data and tests
 
-Match names, player names, scores, and language preferences are saved by the current client. Android, WeChat, and the browser each have a separate match history. The repository tests use fictional players, hand-built tile sets, and simulated storage.
+Match names, player names, scores, and language preferences stay on the device. The app does not sync matches across devices. The repository tests use fictional players, hand-built tile sets, and simulated storage.
 
 After installing the H5 dependencies, run the type check and the scoring, input, storage, and history tests.
 

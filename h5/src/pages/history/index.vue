@@ -1,17 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import BottomNav from '../../components/BottomNav.vue'
 import { openMatch } from '../../adapters/navigation'
-import { loadMatches, deleteMatch } from '../../adapters/storage'
 import { showMessage } from '../../adapters/feedback'
 import { useLanguage } from '../../adapters/language'
 import { formatMatchName, formatTimestamp, rankedPlayers, type MatchRecord } from '../../core/matches'
-// #ifdef MCR_ANDROID
-import { shallowRef } from 'vue'
 import { useHistoryWindow } from '../../android/history-window'
 import * as androidStore from '../../android/storage'
-// #endif
 
 const { tr } = useLanguage()
 const englishSeats = ['East', 'South', 'West', 'North']
@@ -26,7 +22,6 @@ function historyTime(match: MatchRecord) {
 }
 
 function useMatchList() {
-  // #ifdef MCR_ANDROID
   const snapshot = shallowRef<MatchRecord[]>([])
   const windowed = useHistoryWindow(snapshot)
   onShow(() => {
@@ -40,17 +35,6 @@ function useMatchList() {
     ...windowed,
     remove(id: string) { snapshot.value = androidStore.deleteMatch(id) },
   }
-  // #endif
-  // #ifndef MCR_ANDROID
-  const savedMatches = ref<MatchRecord[]>([])
-  function refresh() { savedMatches.value = loadMatches() }
-  onShow(refresh)
-  return {
-    visible: savedMatches,
-    listStyle: undefined,
-    remove(id: string) { deleteMatch(id); refresh() },
-  }
-  // #endif
 }
 
 const { visible, listStyle, remove } = useMatchList()

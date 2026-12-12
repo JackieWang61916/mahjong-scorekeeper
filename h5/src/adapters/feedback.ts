@@ -9,7 +9,6 @@ export function hideKeyboard(): void {
 type ViewportInsets = { top: number; bottom: number }
 
 export function observeInputViewport(onChange: (insets: ViewportInsets) => void): () => void {
-  // #ifdef H5
   const viewport = window.visualViewport
   if (viewport) {
     const update = () => onChange({
@@ -24,7 +23,6 @@ export function observeInputViewport(onChange: (insets: ViewportInsets) => void)
       viewport.removeEventListener('scroll', update)
     }
   }
-  // #endif
   onChange({ top: 0, bottom: 0 })
   return () => {}
 }

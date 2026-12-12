@@ -5,15 +5,10 @@ import BottomNav from '../../components/BottomNav.vue'
 import { masterIcons } from '../../assets/master-icons'
 import { useLanguage } from '../../adapters/language'
 import { openNewMatch, openSection } from '../../adapters/navigation'
-import { loadMatches } from '../../adapters/storage'
-import type { MatchRecord } from '../../core/matches'
-// #ifdef MCR_ANDROID
 import { countMatches } from '../../android/storage'
 import { showMessage } from '../../adapters/feedback'
-// #endif
 
 const { tr, toggleLanguage } = useLanguage()
-// #ifdef MCR_ANDROID
 const matchCount = ref<number>()
 onShow(() => {
   try {
@@ -22,11 +17,6 @@ onShow(() => {
     showMessage(tr('无法读取对局，请重试', 'Could not read matches. Try again.'))
   }
 })
-// #endif
-// #ifndef MCR_ANDROID
-const matches = ref<MatchRecord[]>([])
-onShow(() => { matches.value = loadMatches() })
-// #endif
 </script>
 
 <template>
@@ -44,12 +34,7 @@ onShow(() => { matches.value = loadMatches() })
       <button class="entry-card" @tap="openSection('history')">
         <view class="entry-icon icon-history"><image class="entry-symbol" :src="masterIcons.historyLight" mode="aspectFit" aria-hidden="true" /></view>
         <view class="entry-copy"><text class="entry-title">{{ tr('历史对局', 'Match history') }}</text></view>
-        <!-- #ifdef MCR_ANDROID -->
         <text class="history-count">{{ matchCount ?? '—' }}</text>
-        <!-- #endif -->
-        <!-- #ifndef MCR_ANDROID -->
-        <text class="history-count">{{ matches.length }}</text>
-        <!-- #endif -->
         <image class="arrow" :src="masterIcons.chevron" mode="aspectFit" aria-hidden="true" />
       </button>
       <button class="language-button" :aria-label="tr('切换为英语', 'Switch to Chinese')" @tap="toggleLanguage">{{ tr('English', '中文') }}</button>

@@ -1,9 +1,6 @@
 import { showMessage } from './feedback'
 import { tr } from './language'
-import { createMatch, loadMatches } from './storage'
-// #ifdef MCR_ANDROID
 import * as androidStore from '../android/storage'
-// #endif
 
 const routes = {
   home: 'pages/index/index',
@@ -29,12 +26,7 @@ export function openMatch(id: string) {
 export function openNewMatch() {
   if (navigating) return
   try {
-    // #ifdef MCR_ANDROID
     openMatch(androidStore.createMatch().id)
-    // #endif
-    // #ifndef MCR_ANDROID
-    openMatch(createMatch().id)
-    // #endif
   } catch {
     showMessage(tr('新建对局失败，请重试', 'Could not create a match. Try again.'))
   }
@@ -63,17 +55,7 @@ export function openSection(section: Section) {
   }
   if (section === 'score') {
     try {
-      // #ifdef MCR_ANDROID
       openMatch(androidStore.selectMatch().id)
-      // #endif
-      // #ifndef MCR_ANDROID
-      const matches = loadMatches()
-      const match = matches.find((item) => item.startTime > 0 && !item.endTime)
-        ?? matches.find((item) => !item.endTime)
-        ?? matches[0]
-        ?? createMatch()
-      openMatch(match.id)
-      // #endif
     } catch {
       showMessage(tr('无法打开对局，请重试', 'Could not open the match. Try again.'))
     }

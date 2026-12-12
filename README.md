@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-为四人国标麻将（MCR）对局设计的中英文计分工具，支持 Android 和微信小程序。每局 16 盘，逐盘记录点和、自摸或荒庄，自动汇总四家得分与名次。打开「追分策略」可查看分差和反超所需番数。
+这是一款用于四人国标麻将（MCR）对局的 Android 计分工具，支持中英文切换。每局 16 盘，逐盘记录点和、自摸或荒庄，自动汇总四家得分与名次。打开「追分策略」可查看分差和反超所需番数。
 
 [下载 Android 调试版](https://github.com/JackieWang61916/mahjong-scorekeeper/releases) · Android 8.0 及以上 · 对局保存在本机
 
@@ -24,30 +24,29 @@
 
 ## 构建与预览
 
-以下命令均在仓库根目录执行。前端构建和测试使用 Node.js 与 npm，已在 Node.js 24 下验证。
+本仓库只维护 Android 应用。交互界面位于 `h5/`，构建时随 APK 打包，由 Android WebView 在本地加载。版本号以 `app/build.gradle.kts` 为准。
 
-| 平台 | 构建命令 | 产物 |
-| --- | --- | --- |
-| Android（Windows） | `.\gradlew.bat :app:assembleDebug` | `app/build/outputs/apk/debug/app-debug.apk` |
-| 微信小程序 | `npm --prefix h5 run build:mp-weixin` | `h5/dist/build/mp-weixin/` |
-| H5 | `npm --prefix h5 run build:h5` | `h5/dist/build/h5/` |
+### 构建 APK
 
-### Android
+用 Android Studio 打开仓库根目录并安装 Android SDK 37。Gradle 守护进程使用 JetBrains JDK 25，Android 模块使用 Java 17 工具链。构建界面需要 Node.js 和 npm，已在 Node.js 24 下验证。
 
-用 Android Studio 打开仓库根目录并同步 Gradle，安装 Android SDK 37。项目配置的 Gradle 守护进程使用 JDK 25，Android 模块使用 Java 17 工具链。应用最低支持 Android 8.0（API 26）。
+在仓库根目录执行以下命令。Gradle 会按锁文件安装依赖，将界面编译到 `app/build/generated/androidH5/`，再生成 APK。
 
-执行上表的 Android 命令时，Gradle 会按锁文件安装前端依赖、构建网页资源，再打包到 APK。安卓专用页面资源生成在 `app/build/generated/androidH5/`，与普通 H5 构建目录分开。可以直接在 Android Studio 运行 `app`，也可以将调试 APK 拷贝到真机安装。macOS 或 Linux 使用 `./gradlew :app:assembleDebug`。
+| 环境 | 构建命令 |
+| --- | --- |
+| Windows | `.\gradlew.bat :app:assembleDebug` |
+| macOS / Linux | `./gradlew :app:assembleDebug` |
 
-### 微信小程序与 H5
+调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。也可以在 Android Studio 中运行 `app`，选择 Android 8.0（API 26）及以上的设备或模拟器。
+
+### 本地预览计分界面
 
 ```bash
 npm --prefix h5 ci
-npm --prefix h5 run build:mp-weixin
+npm --prefix h5 run dev:h5
 ```
 
-构建成功后，在微信开发者工具中导入整个 `h5/dist/build/mp-weixin/` 目录。仓库的微信配置使用游客占位 AppID，实际项目可在自己的开发环境配置 AppID。
-
-本地预览网页时，运行 `npm --prefix h5 run dev:h5`，打开终端显示的地址。
+打开终端显示的地址即可预览。浏览器预览与手机应用的存档相互独立。
 
 ## 项目结构
 
@@ -62,7 +61,7 @@ npm --prefix h5 run build:mp-weixin
 
 ## 数据与测试
 
-对局名、选手姓名、分数和语言偏好存放在当前客户端。Android、微信小程序和浏览器的存档各自独立，应用没有对局同步服务。公开仓库中的测试使用虚构玩家、构造牌面和模拟存储。
+对局名、选手姓名、分数和语言偏好保存在设备本地，应用不提供跨设备同步。公开仓库中的测试使用虚构玩家、构造牌面和模拟存储。
 
 安装前端依赖后，可运行类型检查和回归测试。`test:android` 包含计分规则、输入、存档和历史列表测试。
 

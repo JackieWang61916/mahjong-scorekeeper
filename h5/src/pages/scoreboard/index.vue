@@ -9,13 +9,10 @@ import {
 } from '../../core/matches'
 import { hideKeyboard, observeInputViewport, showMessage } from '../../adapters/feedback'
 import { goHome, setPageTitle } from '../../adapters/navigation'
-import { loadMatches, updateMatch } from '../../adapters/storage'
 import { useLanguage } from '../../adapters/language'
 import { fanLabel } from '../../core/fan-labels'
-// #ifdef MCR_ANDROID
 import ScoreInput from '../../android/ScoreInput'
 import * as androidStore from '../../android/storage'
-// #endif
 
 const { language, tr } = useLanguage()
 
@@ -59,7 +56,6 @@ const rankLabels = computed(() => scores.value.rankings.map((rank) =>
   tr(rank, String(['一', '二', '三', '四'].indexOf(rank) + 1))))
 const remarkLines = computed(() => state.value.records.map((record) =>
   fanName(record).split('/').map((label) => fanLabel(label, language.value))))
-// #ifdef MCR_ANDROID
 // All lines in a cell share the same width budget, including the separator.
 const remarkSizes = computed(() => remarkLines.value.map(lines => {
   const units = lines.reduce((widest, label, index) => {
@@ -68,7 +64,6 @@ const remarkSizes = computed(() => remarkLines.value.map(lines => {
   }, 1)
   return { '--remark-units': units, '--remark-rows': lines.length === 3 ? 3 : 2 }
 }))
-// #endif
 const chaseRows = computed(() => chaseTable(state.value.names.map((name, index) => name || windLabels.value[index]), scores.value.totals))
 
 const errorLabels: Record<string, string> = {
@@ -85,7 +80,6 @@ function translateError(message: string, fallback: string) {
 
 onLoad((options) => { matchId = options?.id ? decodeURIComponent(options.id) : '' })
 function currentMatch() {
-  // #ifdef MCR_ANDROID
   try {
     return androidStore.loadMatch(matchId)
   } catch {
@@ -93,10 +87,6 @@ function currentMatch() {
     // A failed foreground refresh must not discard an open editor.
     return state.value.id === matchId && matchId ? state.value : undefined
   }
-  // #endif
-  // #ifndef MCR_ANDROID
-  return loadMatches().find((match) => match.id === matchId)
-  // #endif
 }
 
 onShow(() => {
@@ -109,12 +99,7 @@ onShow(() => {
 
 function persist(next: MatchRecord, errorMessage: string) {
   try {
-    // #ifdef MCR_ANDROID
     androidStore.updateMatch(next)
-    // #endif
-    // #ifndef MCR_ANDROID
-    updateMatch(next)
-    // #endif
     state.value = next
     return true
   } catch {
@@ -179,14 +164,12 @@ function startMatch() {
   }
 }
 
-// #ifdef MCR_ANDROID
 // Approximate the advance in em, including a narrower minus sign.
 // Short values already fit at the normal size.
 function scoreWidth(value: number | undefined) {
   if (value === undefined || (value > -10 && value < 100 && Number.isInteger(value))) return
   return { '--digits': String(Math.abs(value)).length, '--sign': value < 0 ? 0.38 : 0 }
 }
-// #endif
 
 function roundScoreClass(row: number, player: number) {
   const score = scores.value.roundScores[row]?.[player]
@@ -237,14 +220,12 @@ function toggleFan(id: number) {
 }
 
 function saveScoreRecord() {
-  // #ifdef MCR_ANDROID
   // Incomplete numeric text (such as a lone minus) also has an empty value.
   const fields = document.querySelectorAll<HTMLInputElement>('.score-modal input:enabled')
   if (Array.from(fields).some(field => field.validity.badInput)) {
     showMessage(tr('请检查输入的数字', 'Check the numbers you entered.'))
     return
   }
-  // #endif
   const fallback = 'Could not save this hand. Try again.'
   const message = '本盘计分保存失败，请重试'
   try {
@@ -274,14 +255,9 @@ function saveScoreRecord() {
         </view>
         <view class="info-row">
           <view class="info-label fit-cell"><text class="fit-text">{{ tr('每圈座位', 'Rotation') }}</text></view>
-          <!-- #ifdef MCR_ANDROID -->
           <view v-for="order in seatOrder" :key="order" class="rotation-cell fit-cell">
             <text class="fit-text">{{ order }}</text>
           </view>
-          <!-- #endif -->
-          <!-- #ifndef MCR_ANDROID -->
-          <view v-for="order in seatOrder" :key="order">{{ order }}</view>
-          <!-- #endif -->
           <button v-if="!isStarted" class="info-action start-action" :disabled="!namesReady" @tap="startMatch">{{ tr('开始', 'Start') }}</button>
           <text v-else class="info-status">{{ isFinished ? tr('已结束', 'Finished') : tr('进行中', 'In play') }}</text>
         </view>
@@ -293,12 +269,7 @@ function saveScoreRecord() {
         </view>
         <view class="score-row total-row">
           <text class="round-cell">{{ tr('合计', 'Total') }}</text>
-          <!-- #ifdef MCR_ANDROID -->
           <template v-for="player in playerIndexes" :key="player"><text></text><text class="total-value" :style="scoreWidth(scores.totals[player])">{{ scores.totals[player] }}</text></template>
-          <!-- #endif -->
-          <!-- #ifndef MCR_ANDROID -->
-          <template v-for="player in playerIndexes" :key="player"><text></text><text class="total-value">{{ scores.totals[player] }}</text></template>
-          <!-- #endif -->
           <button class="row-button chase-button fit-cell" @tap="showChaseModal = true"><text class="fit-text">{{ tr('追分策略', 'Chase') }}</text></button>
         </view>
         <view class="score-row rank-row">
@@ -310,14 +281,8 @@ function saveScoreRecord() {
         <view v-for="(label, row) in displayRounds" :key="label" class="score-row">
           <text class="round-cell" :class="windClasses[Math.floor(row / 4)]">{{ label }}</text>
           <template v-for="player in playerIndexes" :key="player">
-            <!-- #ifdef MCR_ANDROID -->
             <text class="score-value" :style="scoreWidth(scores.roundScores[row]?.[player])" :class="roundScoreClass(row, player)">{{ scores.roundScores[row]?.[player] ?? '' }}</text>
             <text class="cumulative" :style="scoreWidth(scores.cumulativeScores[row]?.[player])">{{ scores.cumulativeScores[row]?.[player] ?? '' }}</text>
-            <!-- #endif -->
-            <!-- #ifndef MCR_ANDROID -->
-            <text class="score-value" :class="roundScoreClass(row, player)">{{ scores.roundScores[row]?.[player] ?? '' }}</text>
-            <text class="cumulative">{{ scores.cumulativeScores[row]?.[player] ?? '' }}</text>
-            <!-- #endif -->
           </template>
           <view
             class="remark-cell fit-cell"
@@ -326,22 +291,12 @@ function saveScoreRecord() {
           >
             <scroll-view v-if="remarkLines[row] && (language === 'en' || remarkLines[row].length > 1)" class="remark-scroll" scroll-y>
               <button v-if="canEditRow(row)" class="multi-remark" @tap="openScoreEditor(row)">
-                <!-- #ifdef MCR_ANDROID -->
                 <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line"
                   :style="remarkSizes[row]">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
-                <!-- #endif -->
-                <!-- #ifndef MCR_ANDROID -->
-                <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
-                <!-- #endif -->
               </button>
               <view v-else class="multi-remark">
-                <!-- #ifdef MCR_ANDROID -->
                 <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line"
                   :style="remarkSizes[row]">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
-                <!-- #endif -->
-                <!-- #ifndef MCR_ANDROID -->
-                <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
-                <!-- #endif -->
               </view>
             </scroll-view>
             <button v-else-if="canEditRow(row)" class="row-button" @tap="openScoreEditor(row)">
@@ -370,12 +325,7 @@ function saveScoreRecord() {
         <view class="modal-title">{{ tr('编辑选手姓名', 'Edit player names') }}</view>
         <view v-for="(wind, index) in windLabels" :key="wind" class="name-input-row">
           <text class="name-wind">{{ wind }}</text>
-          <!-- #ifdef MCR_ANDROID -->
           <ScoreInput v-model="nameDraft[index]" class="name-input" maxlength="12" :placeholder="tr('输入姓名', 'Enter name')" />
-          <!-- #endif -->
-          <!-- #ifndef MCR_ANDROID -->
-          <input v-model="nameDraft[index]" class="name-input" maxlength="12" :placeholder="tr('输入姓名', 'Enter name')" />
-          <!-- #endif -->
         </view>
         <view v-if="nameError" class="name-error">{{ nameError }}</view>
         <view class="modal-actions">
@@ -390,12 +340,7 @@ function saveScoreRecord() {
         <view class="modal-title">{{ displayRounds[roundIndex] }} · {{ tr('计分', 'Score') }}</view>
         <view class="fan-control">
           <button v-for="delta in [-10, -5, -1]" :key="delta" class="step-button" :disabled="draft.draw" @tap="adjustFan(delta)">{{ delta }}</button>
-          <!-- #ifdef MCR_ANDROID -->
           <ScoreInput v-model="draft.fan" class="fan-input" type="number" :disabled="draft.draw" />
-          <!-- #endif -->
-          <!-- #ifndef MCR_ANDROID -->
-          <input v-model.number="draft.fan" class="fan-input" type="number" :disabled="draft.draw" />
-          <!-- #endif -->
           <text>{{ tr('番', 'fan') }}</text>
           <button v-for="delta in [1, 5, 10]" :key="delta" class="step-button" :disabled="draft.draw" @tap="adjustFan(delta)">+{{ delta }}</button>
           <checkbox-group @change="changeDraw"><label class="draw-label"><checkbox value="draw" :checked="draft.draw" color="#303030" />{{ tr('荒庄', 'Draw') }}</label></checkbox-group>
@@ -410,12 +355,7 @@ function saveScoreRecord() {
             <button v-if="!draft.draw" class="player-choice" :class="{ selected: draft.discarder === index }" @tap="draft.discarder = index">
               <text class="choice-mark">{{ draft.discarder === index ? '✓' : '' }}</text>{{ draft.winner === index && draft.discarder === index ? tr('自摸', 'Self-draw') : tr('点炮', 'Deal-in') }}
             </button>
-            <!-- #ifdef MCR_ANDROID -->
             <label class="adjust-label">{{ tr('调整', 'Adj.') }}<ScoreInput v-model="draft.adjustments[index]" class="adjust-input" type="number" /></label>
-            <!-- #endif -->
-            <!-- #ifndef MCR_ANDROID -->
-            <label class="adjust-label">{{ tr('调整', 'Adj.') }}<input v-model.number="draft.adjustments[index]" class="adjust-input" type="number" /></label>
-            <!-- #endif -->
           </view>
         </view>
         <view v-if="draft.draw" class="draw-hint">{{ tr('荒庄本盘不产生和牌分，仍可记录四家的调整分。', 'No winning points for a draw. You can still enter adjustments.') }}</view>
@@ -518,7 +458,6 @@ function saveScoreRecord() {
 .info-row > view { grid-column: span 2; }
 .info-row > .info-label { grid-column: 1; --fit-width: max(39px, 11vw); --fit-height: calc(var(--score-vh, 1vh) * 2); }
 .seat-cell { --fit-chars: 1; --fit-width: 16vw; --fit-height: calc(var(--score-vh, 1vh) * 2); --fit-max: 14px; }
-/* #ifdef MCR_ANDROID */
 .rotation-cell {
   /* Four winds and three hyphens. Use the existing cell size as the limit. */
   --fit-chars: 5.2;
@@ -527,7 +466,6 @@ function saveScoreRecord() {
   --fit-max: var(--label-size);
 }
 .is-english .rotation-cell { --fit-chars: 4.8; }
-/* #endif */
 .fit-cell { container-type: size; }
 .fit-text {
   line-height: 1.1;
@@ -549,7 +487,6 @@ function saveScoreRecord() {
 .score-header { background: #f9fafb; }
 .header-sub { color: #606773; }
 .score-value { font-size: var(--score-size); }
-/* #ifdef MCR_ANDROID */
 @supports (font-size: 1cqw) {
   .score-value, .cumulative, .total-value { container-type: inline-size; --digit-width: .6; }
   .score-value { --digit-width: .56; }
@@ -558,7 +495,6 @@ function saveScoreRecord() {
     font-size: min(1em, calc((100cqw - 1px) / (var(--digits, 1) * var(--digit-width) + var(--sign, 0))));
   }
 }
-/* #endif */
 .cumulative { background: #fafafa; color: #646b75; font-size: calc(var(--label-size) + 1px); font-weight: 700; }
 .positive { color: #13785f; }
 .negative { color: #646b75; }
@@ -603,7 +539,6 @@ function saveScoreRecord() {
 @supports (container-type: size) and (font-size: 1cqh) {
   .multi-remark { font-size: clamp(9px, 36cqh, 13px); }
 }
-/* #ifdef MCR_ANDROID */
 /* Keep the existing scroll area for longer lists. Allow for padding and line height. */
 .score-page:not(.is-english) .remark-line {
   white-space: nowrap;
@@ -617,7 +552,6 @@ function saveScoreRecord() {
     zoom: min(1, calc(var(--remark-height-limit) / 8px));
   }
 }
-/* #endif */
 .reset-message { color: #444; font-size: 14px; line-height: 1.5; }
 .match-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; }
 .save-match { box-sizing: border-box; flex: 0 0 auto; height: 32px; margin: 0; padding: 0 10px; border: 1px solid #c9c9c9; border-radius: 7px; background: rgba(255,255,255,.72); color: #121212; font-size: 13px; font-weight: 700; line-height: 30px; }

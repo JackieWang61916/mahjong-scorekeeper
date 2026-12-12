@@ -12,11 +12,11 @@ local.properties
 /h5/node_modules/
 /h5/dist/
 /h5/packages/*/node_modules/
-# WeChat DevTools files can contain a local AppID or developer preferences.
+# Keep local IDE project settings private.
 /h5/project.config.json
 /h5/project.private.config.json
 
-# Gradle packages the current H5 build from h5/dist/build/h5.
+# Gradle generates the WebView bundle under app/build/.
 /app/src/main/assets/
 /app/src/main/h5-overrides/
 
