@@ -2,9 +2,17 @@
 
 [简体中文](README.md) · **English**
 
-A scorekeeper for four-player Mahjong Competition Rules (MCR) matches on Android and WeChat Mini Program. Enter the result of each hand to track points, running totals, and player rankings.
+A bilingual scorekeeper for four-player Mahjong Competition Rules (MCR) matches on Android and WeChat Mini Program. Record discard wins, self-draws, and draws across 16 hands. The scoreboard tracks totals and rankings, and **Chase** shows how many fan each player needs to overtake a rival.
+
+[Download the Android debug build](https://github.com/JackieWang61916/mahjong-scorekeeper/releases) · Android 8.0 or later · Matches are saved on your device
 
 [Use the scorekeeper](#use-the-scorekeeper) · [Build and run](#build-and-run) · [Project layout](#project-layout) · [Data and tests](#data-and-tests)
+
+## Android v0.1.3
+
+- **Scoreboard** — Seat rotations and long scores fit the existing grid. Two or three Chinese fan notes in a cell share one font size, with one note per line.
+- **Score entry** — Confirming a score immediately after typing now saves the last digit.
+- **Match history** — The list renders cards near the viewport and restores your position when you return. If a saved archive cannot be read or parsed, the app stops the write to protect existing records.
 
 ## Use the scorekeeper
 
@@ -28,7 +36,7 @@ Run these commands from the repository root. The shared interface builds and tes
 
 Open the repository root in Android Studio, install Android SDK Platform 37, and sync Gradle. Run the `app` configuration on a device or emulator with API level 26 or newer. The project configures a JetBrains JDK 25 Gradle daemon and a Java 17 compilation toolchain.
 
-Gradle installs the JavaScript dependencies and bundles the compiled interface in the APK. The Android app serves those assets locally in a WebView. On macOS or Linux, build the debug APK with `./gradlew :app:assembleDebug`.
+Gradle installs the JavaScript dependencies, builds the Android interface in `app/build/generated/androidH5/` separately from the browser build, and bundles it in the APK. The Android app serves those assets locally in a WebView. On macOS or Linux, build the debug APK with `./gradlew :app:assembleDebug`.
 
 ### WeChat Mini Program
 
@@ -55,6 +63,7 @@ Open the local URL printed by the development server.
 | [`app/`](app/) | Android app and WebView entry point |
 | [`h5/src/pages/`](h5/src/pages/) and [`h5/src/components/`](h5/src/components/) | Shared Vue and uni-app interface |
 | [`h5/src/core/`](h5/src/core/) | Match data model, hand settlement, totals, and rankings |
+| [`h5/src/android/`](h5/src/android/) | Android input, history rendering, and archive validation |
 | [`h5/src/adapters/`](h5/src/adapters/) | Platform storage, navigation, feedback, and language preferences |
 | [`h5/packages/rules-core/`](h5/packages/rules-core/) | Hand analysis library with its own tests |
 
@@ -62,11 +71,11 @@ Open the local URL printed by the development server.
 
 Match names, player names, scores, and language preferences are saved by the current client. Android, WeChat, and the browser each have a separate match history. The repository tests use fictional players, hand-built tile sets, and simulated storage.
 
-Run the type check and scoreboard tests after installing the H5 dependencies.
+After installing the H5 dependencies, run the type check and the scoring, input, storage, and history tests.
 
 ```powershell
 npm --prefix h5 run typecheck
-npm --prefix h5 run test:matches
+npm --prefix h5 run test:android
 ```
 
 The hand analysis library tests can also run on their own.
