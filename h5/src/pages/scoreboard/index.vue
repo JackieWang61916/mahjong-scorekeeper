@@ -169,6 +169,15 @@ function startMatch() {
   }
 }
 
+// #ifdef MCR_ANDROID
+// Approximate the advance in em, including a narrower minus sign.
+// Short values already fit at the normal size.
+function scoreWidth(value: number | undefined) {
+  if (value === undefined || (value > -10 && value < 100 && Number.isInteger(value))) return
+  return { '--digits': String(Math.abs(value)).length, '--sign': value < 0 ? 0.38 : 0 }
+}
+// #endif
+
 function roundScoreClass(row: number, player: number) {
   const score = scores.value.roundScores[row]?.[player]
   if (!score) return ''
@@ -255,7 +264,14 @@ function saveScoreRecord() {
         </view>
         <view class="info-row">
           <view class="info-label fit-cell"><text class="fit-text">{{ tr('每圈座位', 'Rotation') }}</text></view>
+          <!-- #ifdef MCR_ANDROID -->
+          <view v-for="order in seatOrder" :key="order" class="rotation-cell fit-cell">
+            <text class="fit-text">{{ order }}</text>
+          </view>
+          <!-- #endif -->
+          <!-- #ifndef MCR_ANDROID -->
           <view v-for="order in seatOrder" :key="order">{{ order }}</view>
+          <!-- #endif -->
           <button v-if="!isStarted" class="info-action start-action" :disabled="!namesReady" @tap="startMatch">{{ tr('开始', 'Start') }}</button>
           <text v-else class="info-status">{{ isFinished ? tr('已结束', 'Finished') : tr('进行中', 'In play') }}</text>
         </view>
@@ -267,7 +283,12 @@ function saveScoreRecord() {
         </view>
         <view class="score-row total-row">
           <text class="round-cell">{{ tr('合计', 'Total') }}</text>
+          <!-- #ifdef MCR_ANDROID -->
+          <template v-for="player in playerIndexes" :key="player"><text></text><text class="total-value" :style="scoreWidth(scores.totals[player])">{{ scores.totals[player] }}</text></template>
+          <!-- #endif -->
+          <!-- #ifndef MCR_ANDROID -->
           <template v-for="player in playerIndexes" :key="player"><text></text><text class="total-value">{{ scores.totals[player] }}</text></template>
+          <!-- #endif -->
           <button class="row-button chase-button fit-cell" @tap="showChaseModal = true"><text class="fit-text">{{ tr('追分策略', 'Chase') }}</text></button>
         </view>
         <view class="score-row rank-row">
@@ -279,8 +300,14 @@ function saveScoreRecord() {
         <view v-for="(label, row) in displayRounds" :key="label" class="score-row">
           <text class="round-cell" :class="windClasses[Math.floor(row / 4)]">{{ label }}</text>
           <template v-for="player in playerIndexes" :key="player">
+            <!-- #ifdef MCR_ANDROID -->
+            <text class="score-value" :style="scoreWidth(scores.roundScores[row]?.[player])" :class="roundScoreClass(row, player)">{{ scores.roundScores[row]?.[player] ?? '' }}</text>
+            <text class="cumulative" :style="scoreWidth(scores.cumulativeScores[row]?.[player])">{{ scores.cumulativeScores[row]?.[player] ?? '' }}</text>
+            <!-- #endif -->
+            <!-- #ifndef MCR_ANDROID -->
             <text class="score-value" :class="roundScoreClass(row, player)">{{ scores.roundScores[row]?.[player] ?? '' }}</text>
             <text class="cumulative">{{ scores.cumulativeScores[row]?.[player] ?? '' }}</text>
+            <!-- #endif -->
           </template>
           <view
             class="remark-cell fit-cell"
@@ -289,10 +316,22 @@ function saveScoreRecord() {
           >
             <scroll-view v-if="remarkLines[row] && (language === 'en' || remarkLines[row].length > 1)" class="remark-scroll" scroll-y>
               <button v-if="canEditRow(row)" class="multi-remark" @tap="openScoreEditor(row)">
+                <!-- #ifdef MCR_ANDROID -->
+                <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line"
+                  :style="{ '--remark-length': label.length }">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
+                <!-- #endif -->
+                <!-- #ifndef MCR_ANDROID -->
                 <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
+                <!-- #endif -->
               </button>
               <view v-else class="multi-remark">
+                <!-- #ifdef MCR_ANDROID -->
+                <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line"
+                  :style="{ '--remark-length': label.length }">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
+                <!-- #endif -->
+                <!-- #ifndef MCR_ANDROID -->
                 <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
+                <!-- #endif -->
               </view>
             </scroll-view>
             <button v-else-if="canEditRow(row)" class="row-button" @tap="openScoreEditor(row)">
@@ -469,6 +508,16 @@ function saveScoreRecord() {
 .info-row > view { grid-column: span 2; }
 .info-row > .info-label { grid-column: 1; --fit-width: max(39px, 11vw); --fit-height: calc(var(--score-vh, 1vh) * 2); }
 .seat-cell { --fit-chars: 1; --fit-width: 16vw; --fit-height: calc(var(--score-vh, 1vh) * 2); --fit-max: 14px; }
+/* #ifdef MCR_ANDROID */
+.rotation-cell {
+  /* Four winds and three hyphens. Use the existing cell size as the limit. */
+  --fit-chars: 5.2;
+  --fit-width: min(16vw, calc((100vw - 114px) / 4));
+  --fit-height: calc(var(--score-vh, 1vh) * 2);
+  --fit-max: var(--label-size);
+}
+.is-english .rotation-cell { --fit-chars: 4.8; }
+/* #endif */
 .fit-cell { container-type: size; }
 .fit-text {
   line-height: 1.1;
@@ -490,6 +539,16 @@ function saveScoreRecord() {
 .score-header { background: #f9fafb; }
 .header-sub { color: #606773; }
 .score-value { font-size: var(--score-size); }
+/* #ifdef MCR_ANDROID */
+@supports (font-size: 1cqw) {
+  .score-value, .cumulative, .total-value { container-type: inline-size; --digit-width: .6; }
+  .score-value { --digit-width: .56; }
+  .score-value :deep(span), .cumulative :deep(span), .total-value :deep(span) {
+    white-space: nowrap;
+    font-size: min(1em, calc((100cqw - 1px) / (var(--digits, 1) * var(--digit-width) + var(--sign, 0))));
+  }
+}
+/* #endif */
 .cumulative { background: #fafafa; color: #646b75; font-size: calc(var(--label-size) + 1px); font-weight: 700; }
 .positive { color: #13785f; }
 .negative { color: #646b75; }
@@ -534,6 +593,20 @@ function saveScoreRecord() {
 @supports (container-type: size) and (font-size: 1cqh) {
   .multi-remark { font-size: clamp(9px, 36cqh, 13px); }
 }
+/* #ifdef MCR_ANDROID */
+/* Each Chinese label occupies one line. A trailing slash needs half an em. */
+.score-page:not(.is-english) .remark-line {
+  --remark-units: var(--remark-length);
+  white-space: nowrap;
+  font-size: min(1em, calc((var(--fit-width) - 5px) / var(--remark-units)));
+}
+.score-page:not(.is-english) .remark-line:not(:last-child) {
+  --remark-units: calc(var(--remark-length) + .5);
+}
+@supports (font-size: 1cqw) {
+  .remark-scroll { --fit-width: 100cqw; }
+}
+/* #endif */
 .reset-message { color: #444; font-size: 14px; line-height: 1.5; }
 .match-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; }
 .save-match { box-sizing: border-box; flex: 0 0 auto; height: 32px; margin: 0; padding: 0 10px; border: 1px solid #c9c9c9; border-radius: 7px; background: rgba(255,255,255,.72); color: #121212; font-size: 13px; font-weight: 700; line-height: 30px; }
