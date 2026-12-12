@@ -59,6 +59,16 @@ const rankLabels = computed(() => scores.value.rankings.map((rank) =>
   tr(rank, String(['一', '二', '三', '四'].indexOf(rank) + 1))))
 const remarkLines = computed(() => state.value.records.map((record) =>
   fanName(record).split('/').map((label) => fanLabel(label, language.value))))
+// #ifdef MCR_ANDROID
+// All lines in a cell share the same width budget, including the separator.
+const remarkSizes = computed(() => remarkLines.value.map(lines => {
+  const units = lines.reduce((widest, label, index) => {
+    const width = label.length + (index < lines.length - 1 ? 0.5 : 0)
+    return Math.max(widest, width)
+  }, 1)
+  return { '--remark-units': units, '--remark-rows': lines.length === 3 ? 3 : 2 }
+}))
+// #endif
 const chaseRows = computed(() => chaseTable(state.value.names.map((name, index) => name || windLabels.value[index]), scores.value.totals))
 
 const errorLabels: Record<string, string> = {
@@ -318,7 +328,7 @@ function saveScoreRecord() {
               <button v-if="canEditRow(row)" class="multi-remark" @tap="openScoreEditor(row)">
                 <!-- #ifdef MCR_ANDROID -->
                 <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line"
-                  :style="{ '--remark-length': label.length }">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
+                  :style="remarkSizes[row]">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
                 <!-- #endif -->
                 <!-- #ifndef MCR_ANDROID -->
                 <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
@@ -327,7 +337,7 @@ function saveScoreRecord() {
               <view v-else class="multi-remark">
                 <!-- #ifdef MCR_ANDROID -->
                 <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line"
-                  :style="{ '--remark-length': label.length }">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
+                  :style="remarkSizes[row]">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
                 <!-- #endif -->
                 <!-- #ifndef MCR_ANDROID -->
                 <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
@@ -594,17 +604,18 @@ function saveScoreRecord() {
   .multi-remark { font-size: clamp(9px, 36cqh, 13px); }
 }
 /* #ifdef MCR_ANDROID */
-/* Each Chinese label occupies one line. A trailing slash needs half an em. */
+/* Keep the existing scroll area for longer lists. Allow for padding and line height. */
 .score-page:not(.is-english) .remark-line {
-  --remark-units: var(--remark-length);
   white-space: nowrap;
-  font-size: min(1em, calc((var(--fit-width) - 5px) / var(--remark-units)));
+  font-size: min(1em, calc((var(--fit-width) - 5px) / var(--remark-units)), var(--remark-height-limit, 1em));
 }
-.score-page:not(.is-english) .remark-line:not(:last-child) {
-  --remark-units: calc(var(--remark-length) + .5);
-}
-@supports (font-size: 1cqw) {
+@supports (container-type: size) and (font-size: 1cqh) {
   .remark-scroll { --fit-width: 100cqw; }
+  .score-page:not(.is-english) .remark-line {
+    --remark-height-limit: calc((100cqh - 2px) / 1.15 / var(--remark-rows));
+    /* WebView floors text at 8px. Fit short rows without changing the cell. */
+    zoom: min(1, calc(var(--remark-height-limit) / 8px));
+  }
 }
 /* #endif */
 .reset-message { color: #444; font-size: 14px; line-height: 1.5; }
