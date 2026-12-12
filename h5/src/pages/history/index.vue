@@ -7,6 +7,11 @@ import { loadMatches, deleteMatch } from '../../adapters/storage'
 import { showMessage } from '../../adapters/feedback'
 import { useLanguage } from '../../adapters/language'
 import { formatMatchName, formatTimestamp, rankedPlayers, type MatchRecord } from '../../core/matches'
+// #ifdef MCR_ANDROID
+import { shallowRef } from 'vue'
+import { useHistoryWindow } from '../../android/history-window'
+import * as androidStore from '../../android/storage'
+// #endif
 
 const { tr } = useLanguage()
 const englishSeats = ['East', 'South', 'West', 'North']
@@ -20,8 +25,36 @@ function historyTime(match: MatchRecord) {
   return `${time} · ${match.name}`
 }
 
-const savedMatches = ref<MatchRecord[]>([])
-const matches = computed(() => savedMatches.value.map(match => ({
+function useMatchList() {
+  // #ifdef MCR_ANDROID
+  const snapshot = shallowRef<MatchRecord[]>([])
+  const windowed = useHistoryWindow(snapshot)
+  onShow(() => {
+    try {
+      snapshot.value = androidStore.loadMatches()
+    } catch {
+      showMessage(tr('无法读取对局，请重试', 'Could not read matches. Try again.'))
+    }
+  })
+  return {
+    ...windowed,
+    remove(id: string) { snapshot.value = androidStore.deleteMatch(id) },
+  }
+  // #endif
+  // #ifndef MCR_ANDROID
+  const savedMatches = ref<MatchRecord[]>([])
+  function refresh() { savedMatches.value = loadMatches() }
+  onShow(refresh)
+  return {
+    visible: savedMatches,
+    listStyle: undefined,
+    remove(id: string) { deleteMatch(id); refresh() },
+  }
+  // #endif
+}
+
+const { visible, listStyle, remove } = useMatchList()
+const matches = computed(() => visible.value.map(match => ({
   id: match.id,
   finished: Boolean(match.endTime),
   time: historyTime(match),
@@ -31,12 +64,9 @@ const matches = computed(() => savedMatches.value.map(match => ({
     rank: tr(`第${player.rank}名`, englishRanks[player.rank] ?? '—'),
   })),
 })))
-function refresh() { savedMatches.value = loadMatches() }
-onShow(refresh)
 function removeMatch(id: string) {
   try {
-    deleteMatch(id)
-    refresh()
+    remove(id)
   } catch {
     showMessage(tr('删除失败，请重试', 'Could not delete the match. Try again.'))
   }
@@ -45,7 +75,7 @@ function removeMatch(id: string) {
 
 <template>
   <view class="history-page">
-    <view v-if="matches.length" class="match-list">
+    <view v-if="matches.length" class="match-list" :style="listStyle">
       <view v-for="match in matches" :key="match.id" class="match-card">
         <view class="match-head">
           <view class="match-time">

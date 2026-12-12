@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.view.accessibility.AccessibilityManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -14,6 +15,24 @@ import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : Activity() {
   private lateinit var webView: WebView
+  private val accessibility by lazy { getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager }
+  private val explorationListener = AccessibilityManager.TouchExplorationStateChangeListener {
+    syncTouchExploration()
+  }
+
+  private fun syncTouchExploration() {
+    // A screen reader must be able to reach cards outside the visual viewport.
+    val method = if (accessibility.isTouchExplorationEnabled) {
+      "setAttribute('data-touch-exploration', '')"
+    } else {
+      "removeAttribute('data-touch-exploration')"
+    }
+    webView.evaluateJavascript(
+      "document.documentElement.$method;" +
+        "window.dispatchEvent(new Event('mcr-accessibility'));",
+      null,
+    )
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -38,6 +57,10 @@ class MainActivity : Activity() {
       settings.allowContentAccess = false
       settings.mediaPlaybackRequiresUserGesture = true
       webViewClient = object : WebViewClient() {
+        override fun onPageFinished(view: WebView, url: String) {
+          if (accessibility.isTouchExplorationEnabled) syncTouchExploration()
+        }
+
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
           val route = Uri.parse(url).fragment?.substringBefore('?')
           window.statusBarColor = if (route.isNullOrEmpty() || route == "/") {
@@ -61,6 +84,7 @@ class MainActivity : Activity() {
     }
 
     setContentView(webView)
+    accessibility.addTouchExplorationStateChangeListener(explorationListener)
     webView.loadUrl(H5_ENTRY_URL)
   }
 
@@ -74,6 +98,7 @@ class MainActivity : Activity() {
   }
 
   override fun onDestroy() {
+    accessibility.removeTouchExplorationStateChangeListener(explorationListener)
     webView.stopLoading()
     webView.webChromeClient = null
     webView.destroy()

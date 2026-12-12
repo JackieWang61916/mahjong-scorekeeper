@@ -12,6 +12,10 @@ import { goHome, setPageTitle } from '../../adapters/navigation'
 import { loadMatches, updateMatch } from '../../adapters/storage'
 import { useLanguage } from '../../adapters/language'
 import { fanLabel } from '../../core/fan-labels'
+// #ifdef MCR_ANDROID
+import ScoreInput from '../../android/ScoreInput'
+import * as androidStore from '../../android/storage'
+// #endif
 
 const { language, tr } = useLanguage()
 
@@ -70,8 +74,23 @@ function translateError(message: string, fallback: string) {
 }
 
 onLoad((options) => { matchId = options?.id ? decodeURIComponent(options.id) : '' })
+function currentMatch() {
+  // #ifdef MCR_ANDROID
+  try {
+    return androidStore.loadMatch(matchId)
+  } catch {
+    showMessage(tr('无法读取对局，请重试', 'Could not read match. Try again.'))
+    // A failed foreground refresh must not discard an open editor.
+    return state.value.id === matchId && matchId ? state.value : undefined
+  }
+  // #endif
+  // #ifndef MCR_ANDROID
+  return loadMatches().find((match) => match.id === matchId)
+  // #endif
+}
+
 onShow(() => {
-  const saved = loadMatches().find((match) => match.id === matchId)
+  const saved = currentMatch()
   if (!saved) return goHome()
   state.value = saved
   const title = tr('赛事计分', 'Match Score')
@@ -80,7 +99,12 @@ onShow(() => {
 
 function persist(next: MatchRecord, errorMessage: string) {
   try {
+    // #ifdef MCR_ANDROID
+    androidStore.updateMatch(next)
+    // #endif
+    // #ifndef MCR_ANDROID
     updateMatch(next)
+    // #endif
     state.value = next
     return true
   } catch {
@@ -194,6 +218,14 @@ function toggleFan(id: number) {
 }
 
 function saveScoreRecord() {
+  // #ifdef MCR_ANDROID
+  // Incomplete numeric text (such as a lone minus) also has an empty value.
+  const fields = document.querySelectorAll<HTMLInputElement>('.score-modal input:enabled')
+  if (Array.from(fields).some(field => field.validity.badInput)) {
+    showMessage(tr('请检查输入的数字', 'Check the numbers you entered.'))
+    return
+  }
+  // #endif
   const fallback = 'Could not save this hand. Try again.'
   const message = '本盘计分保存失败，请重试'
   try {
@@ -289,7 +321,12 @@ function saveScoreRecord() {
         <view class="modal-title">{{ tr('编辑选手姓名', 'Edit player names') }}</view>
         <view v-for="(wind, index) in windLabels" :key="wind" class="name-input-row">
           <text class="name-wind">{{ wind }}</text>
+          <!-- #ifdef MCR_ANDROID -->
+          <ScoreInput v-model="nameDraft[index]" class="name-input" maxlength="12" :placeholder="tr('输入姓名', 'Enter name')" />
+          <!-- #endif -->
+          <!-- #ifndef MCR_ANDROID -->
           <input v-model="nameDraft[index]" class="name-input" maxlength="12" :placeholder="tr('输入姓名', 'Enter name')" />
+          <!-- #endif -->
         </view>
         <view v-if="nameError" class="name-error">{{ nameError }}</view>
         <view class="modal-actions">
@@ -304,7 +341,12 @@ function saveScoreRecord() {
         <view class="modal-title">{{ displayRounds[roundIndex] }} · {{ tr('计分', 'Score') }}</view>
         <view class="fan-control">
           <button v-for="delta in [-10, -5, -1]" :key="delta" class="step-button" :disabled="draft.draw" @tap="adjustFan(delta)">{{ delta }}</button>
+          <!-- #ifdef MCR_ANDROID -->
+          <ScoreInput v-model="draft.fan" class="fan-input" type="number" :disabled="draft.draw" />
+          <!-- #endif -->
+          <!-- #ifndef MCR_ANDROID -->
           <input v-model.number="draft.fan" class="fan-input" type="number" :disabled="draft.draw" />
+          <!-- #endif -->
           <text>{{ tr('番', 'fan') }}</text>
           <button v-for="delta in [1, 5, 10]" :key="delta" class="step-button" :disabled="draft.draw" @tap="adjustFan(delta)">+{{ delta }}</button>
           <checkbox-group @change="changeDraw"><label class="draw-label"><checkbox value="draw" :checked="draft.draw" color="#303030" />{{ tr('荒庄', 'Draw') }}</label></checkbox-group>
@@ -319,7 +361,12 @@ function saveScoreRecord() {
             <button v-if="!draft.draw" class="player-choice" :class="{ selected: draft.discarder === index }" @tap="draft.discarder = index">
               <text class="choice-mark">{{ draft.discarder === index ? '✓' : '' }}</text>{{ draft.winner === index && draft.discarder === index ? tr('自摸', 'Self-draw') : tr('点炮', 'Deal-in') }}
             </button>
+            <!-- #ifdef MCR_ANDROID -->
+            <label class="adjust-label">{{ tr('调整', 'Adj.') }}<ScoreInput v-model="draft.adjustments[index]" class="adjust-input" type="number" /></label>
+            <!-- #endif -->
+            <!-- #ifndef MCR_ANDROID -->
             <label class="adjust-label">{{ tr('调整', 'Adj.') }}<input v-model.number="draft.adjustments[index]" class="adjust-input" type="number" /></label>
+            <!-- #endif -->
           </view>
         </view>
         <view v-if="draft.draw" class="draw-hint">{{ tr('荒庄本盘不产生和牌分，仍可记录四家的调整分。', 'No winning points for a draw. You can still enter adjustments.') }}</view>

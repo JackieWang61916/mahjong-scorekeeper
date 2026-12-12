@@ -3,7 +3,8 @@ plugins {
 }
 
 val h5Project = rootProject.layout.projectDirectory.dir("h5")
-val h5Dist = h5Project.dir("dist/build/h5")
+// Never package a plain web build or replace another platform's output.
+val h5Dist = layout.buildDirectory.dir("generated/androidH5")
 val npmCommand = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
   listOf("cmd.exe", "/d", "/c", "npm.cmd")
 } else {
@@ -12,6 +13,8 @@ val npmCommand = if (System.getProperty("os.name").startsWith("Windows", ignoreC
 
 android {
   sourceSets.getByName("main").assets.setSrcDirs(listOf(h5Dist))
+  // Only the mini-program share hook uses this file.
+  androidResources.ignoreAssetsPatterns.add("share-cover.png")
   namespace = "com.example.mcrmahjong"
   compileSdk = 37
 
@@ -19,8 +22,8 @@ android {
     applicationId = "com.example.mcrmahjong"
     minSdk = 26
     targetSdk = 37
-    versionCode = 1
-    versionName = "0.1.0"
+    versionCode = 2
+    versionName = "0.1.1"
   }
 
   buildTypes {
@@ -61,6 +64,8 @@ val installH5Dependencies by tasks.registering(Exec::class) {
 val buildH5 by tasks.registering(Exec::class) {
   dependsOn(installH5Dependencies)
   workingDir(h5Project)
+  environment("UNI_CUSTOM_CONTEXT", """{"MCR_ANDROID":true}""")
+  environment("UNI_OUTPUT_DIR", h5Dist.get().asFile.absolutePath)
   commandLine(npmCommand + listOf("run", "build:h5"))
   inputs.dir(h5Project.dir("src"))
   inputs.files(
