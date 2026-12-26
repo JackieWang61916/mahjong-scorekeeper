@@ -1,6 +1,31 @@
+/* Restrict the system serif faces to digits, including those in mixed labels. */
+@font-face {
+  font-family: "MCR Roman";
+  src: local("Times New Roman"), local("TimesNewRomanPSMT"),
+       local("Noto Serif"), local("NotoSerif"), local("NotoSerif-Regular"),
+       local("Droid Serif"), local("Liberation Serif");
+  font-weight: 400;
+  unicode-range: U+0030-0039;
+}
+
+@font-face {
+  font-family: "MCR Roman";
+  src: local("Times New Roman Bold"), local("TimesNewRomanPS-BoldMT"),
+       local("Noto Serif Bold"), local("NotoSerif-Bold"),
+       local("Droid Serif Bold"), local("Liberation Serif Bold");
+  font-weight: 700;
+  unicode-range: U+0030-0039;
+}
+
+@font-face {
+  font-family: "MCR Roman";
+  src: local("Noto Serif CJK SC"), local("NotoSerifCJKsc-Regular"), local("SimSun");
+  unicode-range: U+FF10-FF19;
+}
+
 :root, page {
   color-scheme: light;
-  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: "MCR Roman", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   background: #f7f8fa;
   color: #111827;
   --ui-bg: #f7f8fa;

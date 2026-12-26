@@ -8,6 +8,10 @@ A bilingual Android scorekeeper for four-player Mahjong Competition Rules (MCR) 
 
 [Use the scorekeeper](#use-the-scorekeeper) · [Build and run](#build-and-run) · [Project layout](#project-layout) · [Data and tests](#data-and-tests)
 
+## Android v0.1.4
+
+Digits in scores, input fields, chase calculations, match history, and timestamps use a Roman serif typeface. The app uses Times New Roman or Noto Serif when available on the device. Chinese and English text keeps its original styling.
+
 ## Android v0.1.3
 
 - **Scoreboard** — Seat rotations and long scores fit the existing grid. Two or three Chinese fan notes in a cell share one font size, with one note per line.
