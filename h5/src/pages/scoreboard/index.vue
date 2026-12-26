@@ -430,7 +430,7 @@ function saveScoreRecord() {
 .score-table {
   --score-columns: minmax(40px, 1.25fr) repeat(8, minmax(0, 1fr)) minmax(56px, 1.45fr);
   --label-size: clamp(9px, calc(var(--score-vh, 1vh) * 1.55), 12px);
-  --score-size: clamp(10px, calc(var(--score-vh, 1vh) * 2.2 - 1px), 16px);
+  --score-size: clamp(11px, min(3.75vw, calc(var(--score-vh, 1vh) * 1.8)), 15px);
   display: grid;
   grid-template-rows: repeat(3, minmax(0, .8fr)) repeat(19, minmax(0, 1fr));
   box-sizing: border-box;
@@ -485,17 +485,25 @@ function saveScoreRecord() {
 .start-action { color: #0f766e; }
 .start-action[disabled] { background: #f8f8f8; color: #808080; }
 .score-header { background: #f9fafb; }
-.header-sub { color: #606773; }
-.score-value { font-size: var(--score-size); }
+.header-sub { color: #606773; font-size: min(3.15vw, var(--label-size)); line-height: 1.1; white-space: nowrap; }
+.score-value, .cumulative, .total-value {
+  font-size: var(--score-size);
+  font-variant-numeric: lining-nums tabular-nums;
+  line-height: 1.1;
+  padding-bottom: 1px; /* Optically center the digits between the horizontal rules. */
+}
 @supports (font-size: 1cqw) {
-  .score-value, .cumulative, .total-value { container-type: inline-size; --digit-width: .6; }
-  .score-value { --digit-width: .56; }
+  .score-value, .cumulative, .total-value { container-type: inline-size; }
   .score-value :deep(span), .cumulative :deep(span), .total-value :deep(span) {
+    /* Keep a common size through -999, then fit longer values individually. */
+    --score-units: max(2.12, var(--digits, 1) * .58 + var(--sign, 0));
     white-space: nowrap;
-    font-size: min(1em, calc((100cqw - 1px) / (var(--digits, 1) * var(--digit-width) + var(--sign, 0))));
+    font-size: min(1em, calc((100cqw - 3px) / var(--score-units)));
+    /* Allow a little tighter spacing only at the WebView minimum font size. */
+    letter-spacing: clamp(-.65px, (100cqw - 2px - 8px * var(--score-units)) / (var(--digits, 1) + 1), 0px);
   }
 }
-.cumulative { background: #fafafa; color: #646b75; font-size: calc(var(--label-size) + 1px); font-weight: 700; }
+.cumulative { background: #fafafa; color: #646b75; font-weight: 700; }
 .positive { color: #13785f; }
 .negative { color: #646b75; }
 .discard-loss { color: #a63830; }
