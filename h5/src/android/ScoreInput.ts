@@ -11,6 +11,8 @@ export default defineComponent({
     maxlength: { type: [Number, String], default: 140 },
     disabled: Boolean,
     placeholder: String,
+    signedInteger: Boolean,
+    label: String,
   },
   emits: ['update:modelValue'],
   setup(props, { emit }) {
@@ -26,12 +28,22 @@ export default defineComponent({
       }
     }
 
+    function focusAmount(event: FocusEvent) {
+      // Leave the sign in place. Selecting the zero opens Android's copy menu.
+      const field = event.currentTarget as HTMLInputElement
+      if (/^[+-]?0$/.test(field.value)) field.value = field.value.slice(0, -1)
+    }
+
     function finishComposition(event: FocusEvent) {
       // Some keyboards blur before sending compositionend. Vue also commits
       // pending composition on change and ignores the later compositionend.
       if (composing.value) {
         composing.value = false
         event.currentTarget?.dispatchEvent(new Event('change'))
+      }
+      const field = event.currentTarget as HTMLInputElement
+      if (props.signedInteger && /^[+-]?0$/.test(String(props.modelValue)) && /^[+-]?$/.test(field.value)) {
+        field.value = String(props.modelValue)
       }
     }
 
@@ -42,7 +54,9 @@ export default defineComponent({
         type: props.type,
         maxlength: props.maxlength,
         disabled: props.disabled,
-        inputmode: numeric ? undefined : 'text',
+        inputmode: props.signedInteger ? 'numeric' : numeric ? undefined : 'text',
+        'aria-label': props.label,
+        onFocus: props.signedInteger ? focusAmount : undefined,
         step: numeric ? '0.000000000000000001' : '',
         pattern: numeric ? '[0-9]*' : undefined,
         autocomplete: 'off',

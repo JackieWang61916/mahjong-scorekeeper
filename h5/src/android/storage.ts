@@ -1,4 +1,5 @@
-import { playerIndexes, readMatchRecord, type MatchRecord, type RoundRecord } from '../core/matches'
+import { ROUND_COUNT, playerIndexes, readMatchRecord, roundChanges, type MatchRecord, type RoundRecord } from '../core/matches'
+import { isWinBlocked, penaltyTotals, validatePenalties } from '../core/penalties'
 import { emptyMatch, MATCH_STORAGE_KEY } from '../adapters/storage'
 
 export { emptyMatch, MATCH_STORAGE_KEY, loadNavCollapsed, saveNavCollapsed } from '../adapters/storage'
@@ -12,7 +13,7 @@ function numeric(value: unknown): boolean {
     || (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)))
 }
 
-function currentRound(row: RoundRecord): boolean {
+function currentRound(row: RoundRecord, draft = false): boolean {
   if (!row || typeof row !== 'object' || Array.isArray(row)) invalid()
   const { draw, fan, winner, discarder, fanIds, adjustments } = row
   if ((draw !== undefined && typeof draw !== 'boolean')
@@ -21,7 +22,15 @@ function currentRound(row: RoundRecord): boolean {
     || (discarder !== undefined && !numeric(discarder))
     || (fanIds !== undefined && (!Array.isArray(fanIds) || !fanIds.every(Number.isFinite)))
     || (adjustments !== undefined && (!Array.isArray(adjustments) || adjustments.length > 4))) invalid()
-  if (!draw && fan > 0 && (!playerIndexes.includes(Number(winner))
+  if (row.penalties !== undefined) {
+    validatePenalties(row.penalties)
+    if (!draw && isWinBlocked(row, Number(winner))) invalid()
+    if (draft) penaltyTotals(row.penalties)
+    else roundChanges(row)
+  }
+  if (draft) {
+    if (![winner, discarder].every(seat => seat === -1 || playerIndexes.includes(seat))) invalid()
+  } else if (!draw && fan > 0 && (!playerIndexes.includes(Number(winner))
     || !playerIndexes.includes(Number(discarder)))) invalid()
   if (adjustments && !adjustments.every(Number.isFinite)) {
     if (!adjustments.every(numeric)) invalid()
@@ -48,6 +57,16 @@ function checkedMatch(match: MatchRecord, index: number): MatchRecord {
     if (typeof time !== 'number') legacy = true
   }
   for (const row of match.records ?? []) if (!currentRound(row)) legacy = true
+  if (match.roundDrafts !== undefined) {
+    if (!match.startTime || !match.roundDrafts || typeof match.roundDrafts !== 'object'
+      || Array.isArray(match.roundDrafts)) invalid()
+    const count = match.records?.length ?? 0
+    for (const [key, draft] of Object.entries(match.roundDrafts)) {
+      const index = Number(key)
+      if (!Number.isInteger(index) || String(index) !== key || index < 0 || index >= ROUND_COUNT
+        || index > count || (match.endTime && index === count) || !currentRound(draft, true)) invalid()
+    }
+  }
   return legacy ? readMatchRecord(match, `legacy-${index}`) ?? invalid() : match
 }
 
@@ -141,10 +160,11 @@ export function updateMatch(match: MatchRecord): void {
   if (index < 0) throw new Error('Match no longer exists')
   const previous = matches[index]
   const next = checkedMatch(match, index)
-  // Editing an existing hand replaces its scoring fields, not legacy annotations.
+  // Keep unknown annotations but never merge a revoked penalty or a consumed draft back in.
   matches[index] = {
     ...previous, ...next,
-    records: next.records.map((row, i) => ({ ...previous.records[i], ...row })),
+    roundDrafts: next.roundDrafts,
+    records: next.records.map((row, i) => ({ ...previous.records[i], ...row, penalties: row.penalties })),
   }
   write(matches)
 }

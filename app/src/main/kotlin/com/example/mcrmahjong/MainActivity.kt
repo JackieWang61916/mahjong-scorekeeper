@@ -3,8 +3,10 @@ package com.example.mcrmahjong
 import android.app.Activity
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -84,6 +86,24 @@ class MainActivity : Activity() {
     }
 
     setContentView(webView)
+    // Edge-to-edge WebViews can report a full visualViewport behind the keyboard.
+    // Only the penalty form uses this cap. The table keeps its original dimensions.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      var lastIme = 0
+      webView.setOnApplyWindowInsetsListener { view, insets ->
+        val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+        if (ime != lastIme) {
+          lastIme = ime
+          val visible = (view.rootView.height - ime) / resources.displayMetrics.density
+          val height = if (ime > 0 && visible > 0) "${visible}px" else "100%"
+          webView.evaluateJavascript(
+            "document.documentElement.style.setProperty('--ime-viewport', '$height')",
+            null,
+          )
+        }
+        view.onApplyWindowInsets(insets)
+      }
+    }
     accessibility.addTouchExplorationStateChangeListener(explorationListener)
     webView.loadUrl(H5_ENTRY_URL)
   }

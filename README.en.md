@@ -8,6 +8,14 @@ A bilingual Android scorekeeper for four-player Mahjong Competition Rules (MCR) 
 
 [Use the scorekeeper](#use-the-scorekeeper) · [Build and run](#build-and-run) · [Project layout](#project-layout) · [Data and tests](#data-and-tests)
 
+## Android v0.1.5
+
+Open **Penalties** in the hand editor. Choose the ruling, select the penalized player, and enter four signed integers in the displayed player order. Use **+/−** to switch signs. All four amounts start at zero. No distribution or zero-sum rule is applied. Keeping all four at zero only bars the selected player from winning this hand. They can still deal in.
+
+**Save draft** keeps your changes on the device without counting a hand or changing confirmed totals. Add a separate entry for each penalized player. Editing replaces that player's entry. Undo removes only its four changes.
+
+Confirm the hand to settle play points, manual adjustments, and penalties. A draw still counts adjustments and penalties. Tap a recorded hand or score to review the breakdown and each ruling. Confirming a correction recalculates subsequent totals and ranks while preserving the original end time.
+
 ## Android v0.1.4
 
 Digits in scores, input fields, chase calculations, match history, and timestamps use a Roman serif typeface. The app uses Times New Roman or Noto Serif when available on the device. Chinese and English labels keep their original styling. Hand scores and running totals use centered, tabular digits, with bold text for the totals.

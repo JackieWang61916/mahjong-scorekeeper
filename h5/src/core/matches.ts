@@ -1,4 +1,5 @@
 import { FAN_OPTIONS } from './fans'
+import { clonePenalties, isWinBlocked, penaltyTotals, validatePenalties, type Penalty } from './penalties'
 export { FAN_OPTIONS, FAN_GROUPS } from './fans'
 
 export const WINDS = ['东', '南', '西', '北']
@@ -16,6 +17,7 @@ export type RoundRecord = {
   discarder: number
   draw: boolean
   fanIds: number[]
+  penalties?: Penalty[]
 }
 
 export type MatchRecord = {
@@ -26,6 +28,8 @@ export type MatchRecord = {
   endTime: number
   names: string[]
   records: RoundRecord[]
+  // Pending edits never participate in totals or the count of confirmed hands.
+  roundDrafts?: Record<number, RoundRecord>
 }
 
 export function emptyRound(): RoundRecord {
@@ -33,7 +37,9 @@ export function emptyRound(): RoundRecord {
 }
 
 export function cloneRecord(record: RoundRecord): RoundRecord {
-  return { ...record, adjustments: [...record.adjustments], fanIds: [...record.fanIds] }
+  const copy = { ...record, adjustments: [...record.adjustments], fanIds: [...record.fanIds] }
+  if (record.penalties) copy.penalties = clonePenalties(record.penalties)
+  return copy
 }
 
 function beijingDateTime(timestamp: number) {
@@ -95,11 +101,46 @@ function adjustments(values: unknown): number[] {
   return playerIndexes.map((index) => Array.isArray(values) ? finiteNumber(values[index]) : 0)
 }
 
-export function recordRound(match: MatchRecord, index: number, draft: RoundRecord, now: number): MatchRecord {
-  if (!match.startTime || match.endTime) throw new Error('请在进行中的对局里计分')
+function checkHandIndex(match: MatchRecord, index: number) {
+  if (!match.startTime || (match.endTime && !match.records[index])) throw new Error('请在进行中的对局里计分')
   if (!Number.isInteger(index) || index < 0 || index >= ROUND_COUNT || index > match.records.length) {
     throw new Error('请按盘序计分')
   }
+}
+
+export function openRoundDraft(match: MatchRecord, index: number): RoundRecord {
+  checkHandIndex(match, index)
+  const saved = match.roundDrafts?.[index] ?? match.records[index]
+  return saved ? cloneRecord(saved) : { ...emptyRound(), fan: MIN_FAN }
+}
+
+export function stageRound(match: MatchRecord, index: number, draft: RoundRecord): MatchRecord {
+  checkHandIndex(match, index)
+  if (draft.penalties !== undefined) {
+    validatePenalties(draft.penalties)
+    penaltyTotals(draft.penalties)
+    if (isWinBlocked(draft, draft.winner)) throw new Error('受罚选手本盘停和')
+  }
+  const snapshot = cloneRecord(draft)
+  snapshot.adjustments = adjustments(draft.adjustments)
+  snapshot.fan = finiteNumber(draft.fan, MIN_FAN)
+  return { ...match, roundDrafts: { ...match.roundDrafts, [index]: snapshot } }
+}
+
+export function discardRoundDraft(match: MatchRecord, index: number): MatchRecord {
+  if (!match.roundDrafts?.[index]) return match
+  const next = { ...match }
+  const drafts = { ...match.roundDrafts }
+  delete drafts[index]
+  if (Object.keys(drafts).length) next.roundDrafts = drafts
+  else delete next.roundDrafts
+  return next
+}
+
+export function recordRound(match: MatchRecord, index: number, draft: RoundRecord, now: number): MatchRecord {
+  checkHandIndex(match, index)
+  if (draft.penalties !== undefined) validatePenalties(draft.penalties)
+  if (!draft.draw && isWinBlocked(draft, draft.winner)) throw new Error('受罚选手本盘停和')
   if (!draft.draw && (!playerIndexes.includes(draft.winner) || !playerIndexes.includes(draft.discarder))) {
     throw new Error('请选择和牌者与点炮者，或勾选荒庄')
   }
@@ -111,30 +152,59 @@ export function recordRound(match: MatchRecord, index: number, draft: RoundRecor
     draw: draft.draw,
     fanIds: [...draft.fanIds],
   }
+  if (draft.penalties?.length) {
+    record.penalties = clonePenalties(draft.penalties)
+    roundChanges(record) // Reject out-of-range amounts before touching a saved hand.
+  }
   const records = [...match.records]
   records[index] = record
-  return { ...match, records, endTime: index === ROUND_COUNT - 1 ? now : match.endTime }
+  const endTime = match.endTime || (index === ROUND_COUNT - 1 ? now : 0)
+  return { ...discardRoundDraft(match, index), records, endTime }
 }
 
 export function resetMatchScores(match: MatchRecord): MatchRecord {
-  return { ...match, records: [], endTime: 0 }
+  const cleared: MatchRecord = { ...match, records: [], endTime: 0 }
+  delete cleared.roundDrafts
+  return cleared
 }
 
 export function undoLastRound(match: MatchRecord): MatchRecord {
   if (!match.records.length) return match
-  return { ...match, records: match.records.slice(0, -1), endTime: 0 }
+  const cleared = discardRoundDraft(discardRoundDraft(match, match.records.length), match.records.length - 1)
+  return { ...cleared, records: match.records.slice(0, -1), endTime: 0 }
 }
 
-export function roundChanges(record: RoundRecord): number[] {
-  const adjusted = adjustments(record.adjustments)
-  if (record.draw || record.fan <= 0) return adjusted
+function addHandPoints(record: RoundRecord, points: number[]): number[] {
+  if (record.draw || record.fan <= 0) return points
   const fan = Math.max(MIN_FAN, finiteNumber(record.fan))
   const selfDraw = record.winner === record.discarder
-  return adjusted.map((value, index) => {
+  return points.map((value, index) => {
     if (index === record.winner) return value + (selfDraw ? (fan + 8) * 3 : fan + 24)
     if (selfDraw || index === record.discarder) return value - fan - 8
     return value - 8
   })
+}
+
+function combinePoints(base: number[], penalties: number[]) {
+  return base.map((value, index) => {
+    const sum = value + penalties[index]
+    if (Math.abs(sum) > Number.MAX_SAFE_INTEGER) throw new Error('处罚分数超出范围')
+    return sum
+  })
+}
+
+export function roundChanges(record: RoundRecord): number[] {
+  const base = addHandPoints(record, adjustments(record.adjustments))
+  return record.penalties?.length ? combinePoints(base, penaltyTotals(record.penalties)) : base
+}
+
+export function roundBreakdown(record: RoundRecord) {
+  return {
+    hand: addHandPoints(record, [0, 0, 0, 0]),
+    adjustments: adjustments(record.adjustments),
+    penalties: penaltyTotals(record.penalties ?? []),
+    total: roundChanges(record),
+  }
 }
 
 export function scoreSummary(records: RoundRecord[]) {
@@ -190,6 +260,7 @@ export function readMatchRecord(value: unknown, fallbackId: string): MatchRecord
       ...record, adjustments: adjustments(record.adjustments), fan: finiteNumber(record.fan),
       winner: finiteNumber(record.winner, -1), discarder: finiteNumber(record.discarder, -1),
       draw: record.draw === true, fanIds: Array.isArray(record.fanIds) ? [...record.fanIds] : [],
+      ...(record.penalties ? { penalties: clonePenalties(record.penalties) } : {}),
     }
   }) : []
   return {
@@ -197,5 +268,8 @@ export function readMatchRecord(value: unknown, fallbackId: string): MatchRecord
     startTime: finiteNumber(saved.startTime), endTime: finiteNumber(saved.endTime),
     names: playerIndexes.map((index) => typeof names[index] === 'string' ? names[index] : ''),
     records,
+    ...(saved.roundDrafts ? { roundDrafts: Object.fromEntries(
+      Object.entries(saved.roundDrafts).map(([index, draft]) => [index, cloneRecord(draft)]),
+    ) } : {}),
   }
 }

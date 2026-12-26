@@ -3,14 +3,17 @@ import { computed, ref, watch } from 'vue'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import BottomNav from '../../components/BottomNav.vue'
 import {
-  FAN_GROUPS, MIN_FAN, ROUND_COUNT, WINDS, chaseTable, cloneRecord, emptyRound, fanName, formatTimestamp,
-  newMatchRecord, playerIndexes, recordRound, resetMatchScores, roundLabels, scoreSummary, startMatchRecord, toggleRoundFan, validateNames,
+  FAN_GROUPS, MIN_FAN, ROUND_COUNT, WINDS, chaseTable, discardRoundDraft, emptyRound, fanName, formatTimestamp,
+  newMatchRecord, openRoundDraft, playerIndexes, recordRound, resetMatchScores, roundLabels, scoreSummary,
+  stageRound, startMatchRecord, toggleRoundFan, validateNames,
   type MatchRecord, type RoundRecord,
 } from '../../core/matches'
 import { hideKeyboard, observeInputViewport, showMessage } from '../../adapters/feedback'
 import { goHome, setPageTitle } from '../../adapters/navigation'
 import { useLanguage } from '../../adapters/language'
 import { fanLabel } from '../../core/fan-labels'
+import { applyPenalty, isWinBlocked, revokePenalty, type Penalty } from '../../core/penalties'
+import HandPanel from './HandPanel.vue'
 import ScoreInput from '../../android/ScoreInput'
 import * as androidStore from '../../android/storage'
 
@@ -32,11 +35,13 @@ watch(showNameModal, (isOpen, _previous, onCleanup) => {
   }))
 })
 onUnload(() => clearTimeout(releaseNameLayout))
-const showScoreModal = ref(false)
+const handDialog = ref<'score' | 'penalty' | 'detail'>()
 const showChaseModal = ref(false)
 const showResetModal = ref(false)
 const draft = ref<RoundRecord>(emptyRound())
 const roundIndex = ref(0)
+const confirmedHand = computed(() => state.value.records[roundIndex.value])
+const hasDraft = computed(() => !!state.value.roundDrafts?.[roundIndex.value])
 
 const windClasses = ['wind-east', 'wind-south', 'wind-west', 'wind-north']
 const windLabels = computed(() => language.value === 'en' ? ['E', 'S', 'W', 'N'] : WINDS)
@@ -72,6 +77,9 @@ const errorLabels: Record<string, string> = {
   '请在进行中的对局里计分': 'Start the match before entering scores.',
   '请按盘序计分': 'Enter the hands in order.',
   '请选择和牌者与点炮者，或勾选荒庄': 'Choose a winner and discarder, or mark a draw.',
+  '受罚选手本盘停和': 'The penalized player cannot win this hand.',
+  '处罚记录无效': 'Invalid penalty entry.',
+  '处罚分数超出范围': 'Penalty total is out of range.',
 }
 
 function translateError(message: string, fallback: string) {
@@ -188,16 +196,63 @@ function canEditRow(index: number) {
 }
 
 function openScoreEditor(index: number) {
-  if (!canEditRow(index)) return
-  const record = state.value.records[index]
-  draft.value = record ? cloneRecord(record) : { ...emptyRound(), fan: MIN_FAN }
+  if (!isStarted.value || (!canEditRow(index) && !state.value.records[index])) return
+  draft.value = openRoundDraft(state.value, index)
   roundIndex.value = index
-  showScoreModal.value = true
+  handDialog.value = 'score'
+}
+
+function openHandDetail(index: number) {
+  if (!state.value.records[index]) return
+  roundIndex.value = index
+  handDialog.value = 'detail'
 }
 
 function closeScoreEditor() {
-  showScoreModal.value = false
+  handDialog.value = undefined
   hideKeyboard()
+}
+
+function invalidNumber() {
+  const fields = document.querySelectorAll<HTMLInputElement>('.score-modal input:enabled')
+  if (!Array.from(fields).some(field => field.validity.badInput)) return false
+  showMessage(tr('请检查输入的数字', 'Check the numbers you entered.'))
+  return true
+}
+
+function openPenalties() {
+  if (invalidNumber()) return
+  hideKeyboard()
+  handDialog.value = 'penalty'
+}
+
+function closeHandPanel() {
+  if (handDialog.value === 'detail') return closeScoreEditor()
+  hideKeyboard()
+  handDialog.value = 'score'
+}
+
+function updatePenalty(change: Penalty | number) {
+  const message = tr('处罚暂存失败，请重试', 'Could not save this penalty. Try again.')
+  try {
+    const updated = typeof change === 'number'
+      ? revokePenalty(draft.value, change)
+      : applyPenalty(draft.value, change)
+    const next = stageRound(state.value, roundIndex.value, updated)
+    if (!persist(next, message)) return
+    openScoreEditor(roundIndex.value)
+    hideKeyboard()
+  } catch (error) {
+    showMessage(error instanceof Error && errorLabels[error.message]
+      ? translateError(error.message, message) : message)
+  }
+}
+
+function discardTemporaryEdit() {
+  const next = discardRoundDraft(state.value, roundIndex.value)
+  if (persist(next, tr('未能清除暂存，请重试', 'Could not discard the draft. Try again.'))) {
+    openScoreEditor(roundIndex.value)
+  }
 }
 
 function adjustFan(delta: number) {
@@ -206,7 +261,7 @@ function adjustFan(delta: number) {
 
 function selectWinner(index: number) {
   const record = draft.value
-  if (record.winner === index) return
+  if (isWinBlocked(record, index) || record.winner === index) return
   if (record.discarder === record.winner || record.discarder === index) record.discarder = -1
   record.winner = index
 }
@@ -220,12 +275,7 @@ function toggleFan(id: number) {
 }
 
 function saveScoreRecord() {
-  // Incomplete numeric text (such as a lone minus) also has an empty value.
-  const fields = document.querySelectorAll<HTMLInputElement>('.score-modal input:enabled')
-  if (Array.from(fields).some(field => field.validity.badInput)) {
-    showMessage(tr('请检查输入的数字', 'Check the numbers you entered.'))
-    return
-  }
+  if (handDialog.value !== 'score' || invalidNumber()) return
   const fallback = 'Could not save this hand. Try again.'
   const message = '本盘计分保存失败，请重试'
   try {
@@ -278,8 +328,12 @@ function saveScoreRecord() {
           <button class="row-button reset-button" :disabled="!state.records.length" @tap="showResetModal = true">{{ tr('重置', 'Reset') }}</button>
         </view>
 
-        <view v-for="(label, row) in displayRounds" :key="label" class="score-row">
-          <text class="round-cell" :class="windClasses[Math.floor(row / 4)]">{{ label }}</text>
+        <view v-for="(label, row) in displayRounds" :key="label" class="score-row" @tap="openHandDetail(row)">
+          <button v-if="state.records[row]" class="round-cell detail-link"
+            :class="[windClasses[Math.floor(row / 4)], { 'has-penalty': state.records[row].penalties?.length, 'has-draft': state.roundDrafts?.[row] }]"
+            :aria-label="label + tr('，查看本盘明细', ', view hand details')"
+            @tap.stop="openHandDetail(row)">{{ label }}</button>
+          <text v-else class="round-cell" :class="windClasses[Math.floor(row / 4)]">{{ label }}</text>
           <template v-for="player in playerIndexes" :key="player">
             <text class="score-value" :style="scoreWidth(scores.roundScores[row]?.[player])" :class="roundScoreClass(row, player)">{{ scores.roundScores[row]?.[player] ?? '' }}</text>
             <text class="cumulative" :style="scoreWidth(scores.cumulativeScores[row]?.[player])">{{ scores.cumulativeScores[row]?.[player] ?? '' }}</text>
@@ -290,7 +344,7 @@ function saveScoreRecord() {
             :style="{ '--fit-chars': remarkLines[row]?.[0].length || 0 }"
           >
             <scroll-view v-if="remarkLines[row] && (language === 'en' || remarkLines[row].length > 1)" class="remark-scroll" scroll-y>
-              <button v-if="canEditRow(row)" class="multi-remark" @tap="openScoreEditor(row)">
+              <button v-if="canEditRow(row)" class="multi-remark" @tap.stop="openScoreEditor(row)">
                 <text v-for="(label, index) in remarkLines[row]" :key="index" class="remark-line"
                   :style="remarkSizes[row]">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
               </button>
@@ -299,8 +353,9 @@ function saveScoreRecord() {
                   :style="remarkSizes[row]">{{ label }}{{ index < remarkLines[row].length - 1 ? '/' : '' }}</text>
               </view>
             </scroll-view>
-            <button v-else-if="canEditRow(row)" class="row-button" @tap="openScoreEditor(row)">
+            <button v-else-if="canEditRow(row)" class="row-button" @tap.stop="openScoreEditor(row)">
               <text v-if="remarkLines[row]" class="fit-text">{{ remarkLines[row][0] }}</text>
+              <text v-else-if="state.roundDrafts?.[row]" class="score-entry-label pending-label">{{ tr('继续', 'Resume') }}</text>
               <text v-else class="score-entry-label">{{ tr('计分', 'Score') }}</text>
             </button>
             <text v-else-if="remarkLines[row]" class="fit-text">{{ remarkLines[row][0] }}</text>
@@ -335,9 +390,18 @@ function saveScoreRecord() {
       </view>
     </view>
 
-    <view v-if="showScoreModal" class="modal-mask">
+    <view v-if="handDialog === 'score'" class="modal-mask hand-mask">
       <view class="modal-card score-modal">
-        <view class="modal-title">{{ displayRounds[roundIndex] }} · {{ tr('计分', 'Score') }}</view>
+        <view class="modal-title score-title">
+          <text>{{ displayRounds[roundIndex] }} · {{ tr('计分', 'Score') }}</text>
+          <button class="penalty-link" @tap="openPenalties">
+            {{ tr('本盘处罚', 'Penalties') }}{{ draft.penalties?.length ? ' · ' + draft.penalties.length : '' }}
+          </button>
+        </view>
+        <view v-if="hasDraft" class="draft-notice">
+          <text>{{ tr('已暂存，确定后结算', 'Saved draft. Confirm to score.') }}</text>
+          <button class="discard-draft" @tap="discardTemporaryEdit">{{ tr('还原本盘', 'Revert hand') }}</button>
+        </view>
         <view class="fan-control">
           <button v-for="delta in [-10, -5, -1]" :key="delta" class="step-button" :disabled="draft.draw" @tap="adjustFan(delta)">{{ delta }}</button>
           <ScoreInput v-model="draft.fan" class="fan-input" type="number" :disabled="draft.draw" />
@@ -349,8 +413,10 @@ function saveScoreRecord() {
         <view class="player-grid">
           <view v-for="(name, index) in state.names" :key="index" class="form-player">
             <text class="player-name">{{ name || windLabels[index] }}</text>
-            <button v-if="!draft.draw" class="player-choice" :class="{ selected: draft.winner === index }" @tap="selectWinner(index)">
-              <text class="choice-mark">{{ draft.winner === index ? '✓' : '' }}</text>{{ tr('和牌', 'Win') }}
+            <button v-if="!draft.draw" class="player-choice win-choice"
+              :class="{ selected: draft.winner === index }" :disabled="isWinBlocked(draft, index)" @tap="selectWinner(index)">
+              <text v-if="isWinBlocked(draft, index)">{{ tr('停和', 'No win') }}</text>
+              <template v-else><text class="choice-mark">{{ draft.winner === index ? '✓' : '' }}</text>{{ tr('和牌', 'Win') }}</template>
             </button>
             <button v-if="!draft.draw" class="player-choice" :class="{ selected: draft.discarder === index }" @tap="draft.discarder = index">
               <text class="choice-mark">{{ draft.discarder === index ? '✓' : '' }}</text>{{ draft.winner === index && draft.discarder === index ? tr('自摸', 'Self-draw') : tr('点炮', 'Deal-in') }}
@@ -358,7 +424,7 @@ function saveScoreRecord() {
             <label class="adjust-label">{{ tr('调整', 'Adj.') }}<ScoreInput v-model="draft.adjustments[index]" class="adjust-input" type="number" /></label>
           </view>
         </view>
-        <view v-if="draft.draw" class="draw-hint">{{ tr('荒庄本盘不产生和牌分，仍可记录四家的调整分。', 'No winning points for a draw. You can still enter adjustments.') }}</view>
+        <view v-if="draft.draw" class="draw-hint">{{ tr('荒庄不计牌分，仍结算调整和处罚。', 'A draw still counts adjustments and penalties.') }}</view>
 
         <view class="fan-heading"><text>{{ tr('标记番种', 'Fan patterns') }}</text><text>{{ tr(`已选 ${draft.fanIds.length} 项`, `${draft.fanIds.length} selected`) }}</text></view>
         <scroll-view class="fan-table" scroll-y>
@@ -377,6 +443,16 @@ function saveScoreRecord() {
           <button class="ghost-button" @tap.stop="closeScoreEditor">{{ tr('关闭', 'Close') }}</button>
           <button class="primary-button" @tap.stop="saveScoreRecord">{{ tr('确定', 'OK') }}</button>
         </view>
+      </view>
+    </view>
+
+    <view v-if="handDialog === 'penalty' || handDialog === 'detail'" class="modal-mask hand-mask" :class="{ 'penalty-mask': handDialog === 'penalty' }">
+      <view class="modal-card hand-panel">
+        <view class="modal-title">{{ displayRounds[roundIndex] }} · {{ handDialog === 'penalty' ? tr('本盘处罚', 'Penalties') : tr('本盘明细', 'Hand details') }}</view>
+        <HandPanel :key="handDialog" :mode="handDialog" :names="state.names" :winds="windLabels"
+          :hand="handDialog === 'penalty' ? draft : confirmedHand" :has-draft="hasDraft"
+          :can-edit="isStarted" @penalty="updatePenalty" @edit="openScoreEditor(roundIndex)"
+          @back="closeHandPanel" />
       </view>
     </view>
 
@@ -517,6 +593,12 @@ function saveScoreRecord() {
 .short-remark { --fit-max: 13px; }
 .row-button { display: flex; align-items: center; justify-content: center; font-weight: 700; }
 .score-entry-label, .reset-button { font-size: 14px; }
+.pending-label { color: #0f766e; font-size: 12px; }
+.detail-link { position: relative; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; border-radius: 0; font-size: inherit; line-height: inherit; }
+.detail-link.has-penalty::before, .detail-link.has-draft::before {
+  content: ''; position: absolute; top: 2px; right: 2px; width: 4px; height: 4px; border-radius: 50%; background: white;
+}
+.detail-link.has-draft::before { background: transparent; border: 1px solid white; }
 .reset-button[disabled] { color: #dadee3; background: transparent; }
 .remark-scroll { width: 100%; height: 100%; }
 .multi-remark {
@@ -575,7 +657,26 @@ function saveScoreRecord() {
 .modal-title { margin-bottom: 10px; color: #171717; font-size: 18px; line-height: 1.25; font-weight: 750; }
 .small-modal { max-width: 304px; }
 .name-modal-mask .small-modal { max-height: 100%; }
-.score-modal, .chase-modal { max-width: 440px; }
+.score-modal, .chase-modal, .hand-panel { max-width: 440px; }
+.hand-mask { padding-top: calc(var(--window-top, 44px) + 6px); padding-bottom: max(20px, env(safe-area-inset-bottom)); }
+.hand-mask .modal-card { max-height: min(90vh, 100%); }
+.score-modal { display: flex; flex-direction: column; }
+.score-modal > :not(.fan-table) { flex-shrink: 0; }
+.score-modal .fan-table { min-height: 88px; }
+.penalty-mask { height: min(100%, var(--ime-viewport, 100%)); padding-bottom: 6px; container: penalties / size; }
+@container penalties (max-height: 384px) {
+  .hand-panel { padding: 8px 12px; }
+  .hand-panel .modal-title { font-size: 16px; margin-bottom: 5px; }
+}
+.score-title, .draft-notice { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.penalty-link, .discard-draft {
+  display: flex; align-items: center; justify-content: center; margin: 0; padding: 0 10px;
+  min-height: 32px; color: #292929; border: 1px solid #c9c9c9; background: #fff;
+  border-radius: 6px; line-height: 1.2; font-size: 13px; font-weight: 650;
+}
+.draft-notice { margin: -4px 0 6px; color: #0f766e; font-size: 12px; }
+.discard-draft { flex-shrink: 0; border: 0; padding: 0 4px; font-size: 12px; text-decoration: underline; }
+.win-choice[disabled] { color: #a63830; background: #f7efed; font-weight: 650; }
 .name-input-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .name-wind { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 6px; color: #343434; background: #ededed; font-size: 14px; font-weight: 700; }
 .name-input, .fan-input, .adjust-input { box-sizing: border-box; min-width: 0; border: 1px solid #ccc; border-radius: 5px; background: #fff; color: #202020; text-align: center; }
