@@ -18,14 +18,14 @@
 }
 
 @font-face {
-  font-family: "MCR Roman";
+  font-family: "MCR Roman Fullwidth";
   src: local("Noto Serif CJK SC"), local("NotoSerifCJKsc-Regular"), local("SimSun");
   unicode-range: U+FF10-FF19;
 }
 
 :root, page {
   color-scheme: light;
-  font-family: "MCR Roman", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: "MCR Roman", "MCR Roman Fullwidth", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   background: #f7f8fa;
   color: #111827;
   --ui-bg: #f7f8fa;
