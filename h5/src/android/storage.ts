@@ -42,7 +42,7 @@ function currentRound(row: RoundRecord, draft = false): boolean {
 
 // Only allocate normalized copies for legacy games. Current JSON is already a
 // detached snapshot. Reject malformed fields before readMatchRecord can default them.
-function checkedMatch(match: MatchRecord, index: number): MatchRecord {
+export function checkedMatch(match: MatchRecord, index: number): MatchRecord {
   if (!match || typeof match !== 'object' || Array.isArray(match)
     || (!match.id && !match.name && match.createdAt === undefined && !match.records)
     || (match.id !== undefined && typeof match.id !== 'string')
@@ -83,7 +83,7 @@ function checkedList(matches: MatchRecord[]): MatchRecord[] {
 
 // uni.getStorageSync collapses read failures into the same value as a missing
 // key. Keep uni-h5's exact envelope but let parsing, quota and I/O errors escape.
-function decode(raw: string | null): MatchRecord[] {
+export function decode(raw: string | null): MatchRecord[] {
   if (raw === null) return []
   const value = JSON.parse(raw)
   if (value?.type !== 'object' || !Array.isArray(value.data) || Object.keys(value).length !== 2) invalid()
@@ -154,18 +154,23 @@ export function selectMatch(): MatchRecord {
   return selected ? handoff(raw!, selected) : insert(matches)
 }
 
-export function updateMatch(match: MatchRecord): void {
-  const matches = loadMatches()
-  const index = matches.findIndex(item => item.id === match.id)
-  if (index < 0) throw new Error('Match no longer exists')
-  const previous = matches[index]
-  const next = checkedMatch(match, index)
+export function mergeMatch(previous: MatchRecord, match: MatchRecord): MatchRecord {
+  if (previous.id !== match.id) invalid()
+  const next = checkedMatch(match, 0)
   // Keep unknown annotations but never merge a revoked penalty or a consumed draft back in.
-  matches[index] = {
+  return {
     ...previous, ...next,
     roundDrafts: next.roundDrafts,
     records: next.records.map((row, i) => ({ ...previous.records[i], ...row, penalties: row.penalties })),
   }
+}
+
+// Browser preview only. The APK uses the per-match file repository.
+export function updateMatch(match: MatchRecord): void {
+  const matches = loadMatches()
+  const index = matches.findIndex(item => item.id === match.id)
+  if (index < 0) throw new Error('Match no longer exists')
+  matches[index] = mergeMatch(matches[index], match)
   write(matches)
 }
 

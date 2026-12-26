@@ -5,14 +5,14 @@ import BottomNav from '../../components/BottomNav.vue'
 import { masterIcons } from '../../assets/master-icons'
 import { useLanguage } from '../../adapters/language'
 import { openNewMatch, openSection } from '../../adapters/navigation'
-import { countMatches } from '../../android/storage'
+import { matchStore } from '../../android/matchFiles'
 import { showMessage } from '../../adapters/feedback'
 
 const { tr, toggleLanguage } = useLanguage()
 const matchCount = ref<number>()
-onShow(() => {
+onShow(async () => {
   try {
-    matchCount.value = countMatches()
+    matchCount.value = await matchStore.countMatches()
   } catch {
     showMessage(tr('无法读取对局，请重试', 'Could not read matches. Try again.'))
   }
@@ -32,7 +32,7 @@ onShow(() => {
         <image class="arrow" :src="masterIcons.chevronLight" mode="aspectFit" aria-hidden="true" />
       </button>
       <button class="entry-card" @tap="openSection('history')">
-        <view class="entry-icon icon-history"><image class="entry-symbol" :src="masterIcons.historyLight" mode="aspectFit" aria-hidden="true" /></view>
+        <view class="entry-icon"><image class="entry-symbol" :src="masterIcons.historyLight" mode="aspectFit" aria-hidden="true" /></view>
         <view class="entry-copy"><text class="entry-title">{{ tr('历史对局', 'Match history') }}</text></view>
         <text class="history-count">{{ matchCount ?? '—' }}</text>
         <image class="arrow" :src="masterIcons.chevron" mode="aspectFit" aria-hidden="true" />
@@ -52,14 +52,13 @@ onShow(() => {
 .entry-card { display: flex; align-items: center; gap: 20rpx; width: 100%; max-width: 560rpx; min-height: 112rpx; margin: 0; padding: 22rpx; box-sizing: border-box; border: 1px solid var(--ui-line); border-radius: 16rpx; color: var(--ui-ink); background: var(--ui-surface); text-align: left; box-shadow: 0 5rpx 18rpx rgba(17, 58, 55, .04); line-height: 1.4; }
 .entry-card::after { border: 0; }
 .primary-entry { color: #fff; border-color: var(--ui-ink); background: var(--ui-ink); }
-.entry-icon { display: grid; place-items: center; flex: 0 0 auto; width: 52rpx; height: 52rpx; border-radius: 10rpx; color: var(--ui-accent); background: var(--ui-accent-soft); }
+.entry-icon { display: grid; place-items: center; flex: 0 0 auto; width: 52rpx; height: 52rpx; border-radius: 10rpx; color: #fff; background: #111; }
 .primary-entry .entry-icon { color: var(--ui-ink); background: #fff; }
 .entry-symbol { width: 37rpx; height: 37rpx; }
-.icon-history { background: #111; }
 .entry-copy { flex: 1; min-width: 0; }
 .entry-title { font-size: 25rpx; font-weight: 900; }
 .arrow { flex-shrink: 0; width: 29rpx; height: 29rpx; }
-.history-count { min-width: 32rpx; color: var(--ui-accent); font-size: 20rpx; font-weight: 900; text-align: center; }
+.history-count { min-width: 32rpx; color: #30343a; font-size: 20rpx; font-weight: 900; text-align: center; }
 .language-button {
   position: absolute;
   top: calc(100% + 14px);

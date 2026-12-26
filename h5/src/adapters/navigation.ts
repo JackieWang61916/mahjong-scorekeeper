@@ -1,6 +1,6 @@
 import { showMessage } from './feedback'
 import { tr } from './language'
-import * as androidStore from '../android/storage'
+import { matchStore } from '../android/matchFiles'
 
 const routes = {
   home: 'pages/index/index',
@@ -23,11 +23,14 @@ export function openMatch(id: string) {
   if (!navigating) push(`/${routes.score}?id=${encodeURIComponent(id)}`)
 }
 
-export function openNewMatch() {
+export async function openNewMatch() {
   if (navigating) return
+  navigating = true
   try {
-    openMatch(androidStore.createMatch().id)
+    const match = await matchStore.createMatch()
+    push(`/${routes.score}?id=${encodeURIComponent(match.id)}`)
   } catch {
+    finish()
     showMessage(tr('新建对局失败，请重试', 'Could not create a match. Try again.'))
   }
 }
@@ -40,7 +43,7 @@ export function goHome() {
   uni.reLaunch({ url: `/${routes.home}` })
 }
 
-export function openSection(section: Section) {
+export async function openSection(section: Section) {
   if (navigating) return
   const route = routes[section]
   const stack = getCurrentPages()
@@ -54,9 +57,12 @@ export function openSection(section: Section) {
     return
   }
   if (section === 'score') {
+    navigating = true
     try {
-      openMatch(androidStore.selectMatch().id)
+      const match = await matchStore.selectMatch()
+      push(`/${routes.score}?id=${encodeURIComponent(match.id)}`)
     } catch {
+      finish()
       showMessage(tr('无法打开对局，请重试', 'Could not open the match. Try again.'))
     }
     return

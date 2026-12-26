@@ -15,11 +15,13 @@ import { fanLabel } from '../../core/fan-labels'
 import { applyPenalty, isWinBlocked, revokePenalty, type Penalty } from '../../core/penalties'
 import HandPanel from './HandPanel.vue'
 import ScoreInput from '../../android/ScoreInput'
-import * as androidStore from '../../android/storage'
+import { matchStore } from '../../android/matchFiles'
 
 const { language, tr } = useLanguage()
 
 const state = ref<MatchRecord>(newMatchRecord('', 0))
+const saving = ref(false)
+let readVersion = 0
 let matchId = ''
 const nameDraft = ref(['', '', '', ''])
 const nameError = ref('')
@@ -87,9 +89,9 @@ function translateError(message: string, fallback: string) {
 }
 
 onLoad((options) => { matchId = options?.id ? decodeURIComponent(options.id) : '' })
-function currentMatch() {
+async function currentMatch() {
   try {
-    return androidStore.loadMatch(matchId)
+    return await matchStore.loadMatch(matchId)
   } catch {
     showMessage(tr('无法读取对局，请重试', 'Could not read match. Try again.'))
     // A failed foreground refresh must not discard an open editor.
@@ -97,33 +99,41 @@ function currentMatch() {
   }
 }
 
-onShow(() => {
-  const saved = currentMatch()
+onUnload(() => { readVersion++ })
+onShow(async () => {
+  if (saving.value) return
+  const version = ++readVersion
+  const saved = await currentMatch()
+  if (readVersion !== version) return
   if (!saved) return goHome()
   state.value = saved
   const title = tr('赛事计分', 'Match Score')
   setPageTitle(saved.name ? `${title} · ${saved.name}` : title)
 })
 
-function persist(next: MatchRecord, errorMessage: string) {
+async function persist(next: MatchRecord, errorMessage: string) {
+  if (saving.value || !state.value.id) return false
+  saving.value = true
+  readVersion++
   try {
-    androidStore.updateMatch(next)
-    state.value = next
+    state.value = await matchStore.updateMatch(next, state.value)
     return true
   } catch {
     showMessage(errorMessage)
     return false
+  } finally {
+    saving.value = false
   }
 }
 
-function saveCurrentMatch() {
-  if (persist(state.value, tr('对局保存失败，请重试', 'Could not save match. Try again.'))) {
+async function saveCurrentMatch() {
+  if (await persist(state.value, tr('对局保存失败，请重试', 'Could not save match. Try again.'))) {
     showMessage(tr('对局已保存', 'Match saved'))
   }
 }
 
-function confirmScoreReset() {
-  if (persist(resetMatchScores(state.value), tr('重置失败，请重试', 'Could not reset scores. Try again.'))) {
+async function confirmScoreReset() {
+  if (await persist(resetMatchScores(state.value), tr('重置失败，请重试', 'Could not reset scores. Try again.'))) {
     showResetModal.value = false
     showMessage(tr('本局分数已重置', 'Scores reset'))
   }
@@ -153,20 +163,20 @@ function closeNameEditor() {
   releaseNameLayout = setTimeout(() => { lockedScoreStyle.value = undefined }, 350)
 }
 
-function confirmNames() {
+async function confirmNames() {
   const names = nameDraft.value.map((name) => name.trim())
   const error = validateNames(names)
   nameError.value = error ? translateError(error, 'Check the player names.') : ''
-  if (!nameError.value && persist({ ...state.value, names }, tr('姓名保存失败，请重试', 'Could not save names. Try again.'))) {
+  if (!nameError.value && await persist({ ...state.value, names }, tr('姓名保存失败，请重试', 'Could not save names. Try again.'))) {
     closeNameEditor()
   }
 }
 
-function startMatch() {
+async function startMatch() {
   const fallback = 'Could not start match. Try again.'
   const message = '未能开始对局，请重试'
   try {
-    persist(startMatchRecord(state.value, Date.now()), tr(message, fallback))
+    await persist(startMatchRecord(state.value, Date.now()), tr(message, fallback))
   } catch (error) {
     showMessage(translateError(error instanceof Error ? error.message : message, fallback))
   }
@@ -232,14 +242,14 @@ function closeHandPanel() {
   handDialog.value = 'score'
 }
 
-function updatePenalty(change: Penalty | number) {
+async function updatePenalty(change: Penalty | number) {
   const message = tr('处罚暂存失败，请重试', 'Could not save this penalty. Try again.')
   try {
     const updated = typeof change === 'number'
       ? revokePenalty(draft.value, change)
       : applyPenalty(draft.value, change)
     const next = stageRound(state.value, roundIndex.value, updated)
-    if (!persist(next, message)) return
+    if (!await persist(next, message)) return
     openScoreEditor(roundIndex.value)
     hideKeyboard()
   } catch (error) {
@@ -248,9 +258,9 @@ function updatePenalty(change: Penalty | number) {
   }
 }
 
-function discardTemporaryEdit() {
+async function discardTemporaryEdit() {
   const next = discardRoundDraft(state.value, roundIndex.value)
-  if (persist(next, tr('未能清除暂存，请重试', 'Could not discard the draft. Try again.'))) {
+  if (await persist(next, tr('未能清除暂存，请重试', 'Could not discard the draft. Try again.'))) {
     openScoreEditor(roundIndex.value)
   }
 }
@@ -274,13 +284,13 @@ function toggleFan(id: number) {
   draft.value = toggleRoundFan(draft.value, id)
 }
 
-function saveScoreRecord() {
+async function saveScoreRecord() {
   if (handDialog.value !== 'score' || invalidNumber()) return
   const fallback = 'Could not save this hand. Try again.'
   const message = '本盘计分保存失败，请重试'
   try {
     const next = recordRound(state.value, roundIndex.value, draft.value, Date.now())
-    if (persist(next, tr(message, fallback))) closeScoreEditor()
+    if (await persist(next, tr(message, fallback))) closeScoreEditor()
   } catch (error) {
     showMessage(translateError(error instanceof Error ? error.message : message, fallback))
   }
@@ -288,7 +298,7 @@ function saveScoreRecord() {
 </script>
 
 <template>
-  <view class="page-shell score-page" :class="{ 'is-english': language === 'en' }">
+  <view v-if="state.id" class="page-shell score-page" :class="{ 'is-english': language === 'en', saving }" :aria-busy="saving">
     <view class="score-card" :style="lockedScoreStyle">
       <view class="score-table">
         <view class="info-row info-dark">
@@ -484,6 +494,7 @@ function saveScoreRecord() {
 </template>
 
 <style scoped>
+.score-page.saving { pointer-events: none; }
 .score-page {
   box-sizing: border-box;
   padding: 6px 8px 0;
@@ -558,7 +569,7 @@ function saveScoreRecord() {
 .info-status { color: #0f766e; }
 .info-action, .row-button { box-sizing: border-box; width: 100%; height: 100%; margin: 0; padding: 0 1px; border-radius: 0; background: transparent; color: inherit; font-size: inherit; line-height: 1.1; }
 .info-action { font-weight: 700; text-decoration: underline; }
-.start-action { color: #0f766e; }
+.start-action { color: #30343a; }
 .start-action[disabled] { background: #f8f8f8; color: #808080; }
 .score-header { background: #f9fafb; }
 .header-sub { color: #606773; font-size: min(3.15vw, var(--label-size)); line-height: 1.1; white-space: nowrap; }
@@ -593,7 +604,8 @@ function saveScoreRecord() {
 .short-remark { --fit-max: 13px; }
 .row-button { display: flex; align-items: center; justify-content: center; font-weight: 700; }
 .score-entry-label, .reset-button { font-size: 14px; }
-.pending-label { color: #0f766e; font-size: 12px; }
+.score-entry-label { color: #30343a; }
+.pending-label { font-size: 12px; }
 .detail-link { position: relative; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; border-radius: 0; font-size: inherit; line-height: inherit; }
 .detail-link.has-penalty::before, .detail-link.has-draft::before {
   content: ''; position: absolute; top: 2px; right: 2px; width: 4px; height: 4px; border-radius: 50%; background: white;

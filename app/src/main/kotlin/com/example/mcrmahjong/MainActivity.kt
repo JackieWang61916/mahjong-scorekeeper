@@ -1,6 +1,9 @@
 package com.example.mcrmahjong
 
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -13,10 +16,14 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : Activity() {
   private lateinit var webView: WebView
+  private var unregisterBack: (() -> Unit)? = null
+  private val matches = MatchChannel(this)
   private val accessibility by lazy { getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager }
   private val explorationListener = AccessibilityManager.TouchExplorationStateChangeListener {
     syncTouchExploration()
@@ -59,11 +66,20 @@ class MainActivity : Activity() {
       settings.allowContentAccess = false
       settings.mediaPlaybackRequiresUserGesture = true
       webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+          !request.isForMainFrame || request.url.toString().substringBefore('#') != H5_ENTRY_URL
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+          matches.detach()
+        }
+
         override fun onPageFinished(view: WebView, url: String) {
+          if (url.substringBefore('#') == H5_ENTRY_URL) matches.attach(view, Uri.parse(H5_ORIGIN))
           if (accessibility.isTouchExplorationEnabled) syncTouchExploration()
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+          syncBackNavigation(view)
           val route = Uri.parse(url).fragment?.substringBefore('?')
           window.statusBarColor = if (route.isNullOrEmpty() || route == "/") {
             HOME_BACKGROUND
@@ -108,16 +124,47 @@ class MainActivity : Activity() {
     webView.loadUrl(H5_ENTRY_URL)
   }
 
-  @Deprecated("Use the predictive back APIs when this app adopts them.")
+  private fun syncBackNavigation(view: WebView) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    if (!view.canGoBack()) {
+      unregisterBack?.invoke()
+      unregisterBack = null
+    } else if (unregisterBack == null) {
+      val dispatcher = onBackInvokedDispatcher
+      val callback = OnBackInvokedCallback { backInPage() }
+      dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+      unregisterBack = { dispatcher.unregisterOnBackInvokedCallback(callback) }
+    }
+  }
+
+  private fun backInPage() {
+    // Dismiss an open export menu before leaving the history page.
+    val current = webView.url
+    webView.evaluateJavascript("window.dispatchEvent(new Event('mcr-back', {cancelable:true}))") { proceed ->
+      if (proceed != "false" && !isDestroyed && webView.url == current && webView.canGoBack()) webView.goBack()
+    }
+  }
+
+  @SuppressLint("GestureBackNavigation") // API 26–32 fallback. API 33+ uses syncBackNavigation.
+  @Deprecated("Legacy back button fallback")
   override fun onBackPressed() {
     if (webView.canGoBack()) {
-      webView.goBack()
+      backInPage()
     } else {
       super.onBackPressed()
     }
   }
 
+  @Deprecated("The host uses the platform Activity result callback.")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == MatchChannel.SAVE_DOCUMENT) matches.onDocumentResult(resultCode, data)
+  }
+
   override fun onDestroy() {
+    unregisterBack?.invoke()
+    unregisterBack = null
+    matches.detach()
     accessibility.removeTouchExplorationStateChangeListener(explorationListener)
     webView.stopLoading()
     webView.webChromeClient = null
@@ -127,6 +174,7 @@ class MainActivity : Activity() {
 
   private companion object {
     val HOME_BACKGROUND = Color.rgb(247, 248, 250)
-    const val H5_ENTRY_URL = "https://appassets.androidplatform.net/index.html"
+    const val H5_ORIGIN = "https://appassets.androidplatform.net"
+    const val H5_ENTRY_URL = "$H5_ORIGIN/index.html"
   }
 }

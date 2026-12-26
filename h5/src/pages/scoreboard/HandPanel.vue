@@ -96,7 +96,7 @@ function save() {
             :class="{ checked: player === i }" @tap="selectPlayer(i)">
             <text class="check-box">{{ player === i ? '✓' : '' }}</text>{{ tr('受罚', 'Pen.') }}
           </button>
-          <ScoreInput v-model="amounts[i]" signed-integer class="change-input"
+          <ScoreInput v-model="amounts[i]" signed-integer class="change-input" :class="{ deduction: Number(amounts[i]) < 0 }"
             :label="name(i) + tr('本次分数变动', ' point change')" @update:model-value="error = ''" />
           <button class="sign" :aria-label="name(i) + tr('切换正负', ' change sign')" @tap="changeSign(i)">+/−</button>
         </view>
@@ -119,7 +119,8 @@ function save() {
         </view>
         <view v-for="i in playerIndexes" :key="i" class="detail-row">
           <text>{{ name(i) }}</text><text>{{ signed(breakdown.hand[i]) }}</text>
-          <text>{{ signed(breakdown.adjustments[i]) }}</text><text>{{ signed(breakdown.penalties[i]) }}</text>
+          <text>{{ signed(breakdown.adjustments[i]) }}</text>
+          <text :class="{ deduction: breakdown.penalties[i] < 0 }">{{ signed(breakdown.penalties[i]) }}</text>
           <text class="detail-total">{{ signed(breakdown.total[i]) }}</text>
         </view>
       </view>
@@ -137,7 +138,7 @@ function save() {
         <view class="entry-values">
           <view v-for="i in playerIndexes" :key="i" class="entry-value">
             <text class="entry-name">{{ name(i) }}</text>
-            <text>{{ signed(entry.changes[i]) }}</text>
+            <text :class="{ deduction: entry.changes[i] < 0 }">{{ signed(entry.changes[i]) }}</text>
           </view>
         </view>
       </view>
@@ -190,6 +191,7 @@ button[disabled] { border-color: #ddd; background: #f5f5f5; color: #888; }
 .entry-title { flex: 1; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
 .entry-action { min-width: 44px; }
 .revoke, .blocked, .input-error { color: #a63830; }
+.deduction, .deduction :deep(input) { color: #b42318; }
 .blocked { font-size: 12px; }
 .entry-values { margin-top: 5px; }
 .entry-value { display: flex; flex-direction: column; text-align: center; overflow-wrap: anywhere; font-size: 14px; }

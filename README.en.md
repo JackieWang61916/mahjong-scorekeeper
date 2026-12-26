@@ -8,6 +8,14 @@ A bilingual Android scorekeeper for four-player Mahjong Competition Rules (MCR) 
 
 [Use the scorekeeper](#use-the-scorekeeper) · [Build and run](#build-and-run) · [Project layout](#project-layout) · [Data and tests](#data-and-tests)
 
+## Android v0.1.6
+
+The app saves each match in its own JSON file. On the first launch after an upgrade, it validates the previous archive and verifies every new file before switching to the new directory. The old archive remains a read-only snapshot. Editing or deleting a match affects only its own file.
+
+In **Match history**, tap **Export** beside a match to save an Excel workbook (.xlsx) or a JSON file. Select **Export all to Excel** to combine all matches in one workbook. Choose a destination in the Android document picker.
+
+The history controls and export menu use neutral shades of gray. The workbook contains Summary, Scoreboard, Details, and Penalties. An optional Drafts sheet keeps unconfirmed hands separate from totals. Sheets use white backgrounds, light gray headers, and red for negative penalty amounts only. Ordinary losses, adjustments, and running totals stay dark. The app also highlights negative penalties in red during entry and review.
+
 ## Android v0.1.5
 
 Open **Penalties** in the hand editor. Choose the ruling, select the penalized player, and enter four signed integers in the displayed player order. Use **+/−** to switch signs. All four amounts start at zero. No distribution or zero-sum rule is applied. Keeping all four at zero only bars the selected player from winning this hand. They can still deal in.
@@ -64,18 +72,20 @@ Open the URL printed in the terminal. The browser preview and the Android app us
 
 | Path | Contents |
 | --- | --- |
-| [`app/`](app/) | Android app and WebView entry point |
+| [`app/`](app/) | Android app, WebView entry point, file storage, and system document picker |
 | [`h5/src/pages/`](h5/src/pages/) and [`h5/src/components/`](h5/src/components/) | Vue and uni-app interface for the WebView |
 | [`h5/src/core/`](h5/src/core/) | Match data model, hand settlement, totals, and rankings |
-| [`h5/src/android/`](h5/src/android/) | Android input, history rendering, and archive validation |
+| [`h5/src/android/`](h5/src/android/) | Android input, history rendering, storage migration and validation, and Excel reports |
 | [`h5/src/adapters/`](h5/src/adapters/) | Platform storage, navigation, feedback, and language preferences |
 | [`h5/packages/rules-core/`](h5/packages/rules-core/) | Hand analysis library with its own tests |
 
 ## Data and tests
 
-Match names, player names, scores, and language preferences stay on the device. The app does not sync matches across devices. The repository tests use fictional players, hand-built tile sets, and simulated storage.
+The Android app stores UTF-8 JSON files in its private `files/matches/` directory. Filenames combine a sequence number with a digest of the match ID. The browser preview uses separate browser storage. The app runs offline and does not sync matches across devices. Export records you want to keep before uninstalling or clearing app data. JSON import is unavailable in this version.
 
-After installing the H5 dependencies, run the type check and the scoring, input, storage, and history tests.
+If a file cannot be read, the history page flags it and leaves it untouched. You can still open and export individual readable matches. The combined export is disabled to avoid silently omitting records. The repository tests use fictional players, hand-built tile sets, and simulated storage.
+
+After installing the H5 dependencies, run the type check and the scoring, input, storage migration, history, and Excel export tests.
 
 ```powershell
 npm --prefix h5 run typecheck
