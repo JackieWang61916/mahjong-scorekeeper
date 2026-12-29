@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
+import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import BottomNav from '../../components/BottomNav.vue'
 import {
-  FAN_GROUPS, MIN_FAN, ROUND_COUNT, WINDS, chaseTable, discardRoundDraft, emptyRound, fanName, formatTimestamp,
+  FAN_GROUPS, MIN_FAN, ROUND_COUNT, WINDS, chaseTable, cloneRecord, discardRoundDraft, emptyRound, enterFan, fanName, formatTimestamp,
   newMatchRecord, openRoundDraft, playerIndexes, recordRound, resetMatchScores, roundLabels, scoreSummary,
   stageRound, startMatchRecord, suggestRoundFan, toggleRoundFan, validateNames,
   type MatchRecord, type RoundRecord,
@@ -18,6 +18,7 @@ import HandPanel from './HandPanel.vue'
 import FanDetails from './FanDetails.vue'
 import ScoreInput from '../../android/ScoreInput'
 import { matchStore } from '../../android/matchFiles'
+import { assignPlayers, candidates, newPlayerId, playerCode, playerId, rosterOf, seatLabel, type Player } from '../../core/players'
 
 const { language, tr } = useLanguage()
 
@@ -26,6 +27,17 @@ const saving = ref(false)
 let readVersion = 0
 let matchId = ''
 const nameDraft = ref(['', '', '', ''])
+const roster = ref<Player[]>([])
+const chosenIds = ref<string[]>([])
+const identitySeat = ref(-1)
+const readingRoster = ref(false)
+const identityChoices = computed(() => {
+  const seat = identitySeat.value
+  if (seat < 0) return []
+  const name = nameDraft.value[seat].trim().toLowerCase()
+  const current = playerId(state.value, seat)
+  return roster.value.filter(p => p.id === current || p.aliases.some(a => a.toLowerCase().includes(name)))
+})
 const nameError = ref('')
 const showNameModal = ref(false)
 const lockedScoreStyle = ref<{ height: string; '--score-vh': string }>()
@@ -49,6 +61,7 @@ const hasConditions = computed(() => Object.values(selection.value.conditions).s
 const roundIndex = ref(0)
 const confirmedHand = computed(() => state.value.records[roundIndex.value])
 const hasDraft = computed(() => !!state.value.roundDrafts?.[roundIndex.value])
+const resumed = ref(false)
 
 const windClasses = ['wind-east', 'wind-south', 'wind-west', 'wind-north']
 const windLabels = computed(() => language.value === 'en' ? ['E', 'S', 'W', 'N'] : WINDS)
@@ -60,7 +73,8 @@ const displayRounds = computed(() => language.value === 'en'
   : roundLabels)
 const isStarted = computed(() => state.value.startTime > 0)
 const isFinished = computed(() => state.value.endTime > 0)
-const namesReady = computed(() => !validateNames(state.value.names))
+const namesReady = computed(() => !validateNames(state.value.names, state.value.playerIds))
+const displayNames = computed(() => windLabels.value.map((wind, seat) => seatLabel(state.value.names, seat, wind)))
 const startTimeLabel = computed(() => isStarted.value ? formatTimestamp(state.value.startTime) : tr('未开始', 'Not started'))
 const endTimeLabel = computed(() => isFinished.value ? formatTimestamp(state.value.endTime) : tr('未结束', 'Not ended'))
 const scores = computed(() => scoreSummary(state.value.records))
@@ -76,11 +90,17 @@ const remarkSizes = computed(() => remarkLines.value.map(lines => {
   }, 1)
   return { '--remark-units': units, '--remark-rows': lines.length === 3 ? 3 : 2 }
 }))
-const chaseRows = computed(() => chaseTable(state.value.names.map((name, index) => name || windLabels.value[index]), scores.value.totals))
+const chaseRows = computed(() => chaseTable(displayNames.value.map((name, index) => name || windLabels.value[index]), scores.value.totals))
 
 const errorLabels: Record<string, string> = {
   '请输入四名参赛选手姓名': 'Enter all four player names.',
   '参赛选手姓名不能相同': 'Player names must be different.',
+  '同名选手请先选择编号': 'Choose an ID for players with the same name.',
+  '同一选手不能占用两个座位': 'Use a separate player ID for each seat.',
+  '请输入至少 8 番的整数': 'Enter a whole number of at least 8 fan.',
+  '番数超出范围': 'Fan total is too large.',
+  '所选番种要求自摸，请检查点炮者': 'This pattern requires a self-draw. Check who dealt in.',
+  '所选番种要求点和，请检查点炮者': 'This pattern requires a discard win. Check who dealt in.',
   '请在进行中的对局里计分': 'Start the match before entering scores.',
   '请按盘序计分': 'Enter the hands in order.',
   '请选择和牌者与点炮者，或勾选荒庄': 'Choose a winner and discarder, or mark a draw.',
@@ -106,9 +126,19 @@ async function currentMatch() {
   }
 }
 
-onUnload(() => { readVersion++ })
+onHide(() => { if (!saving.value) void flushDraft() })
+onUnload(() => {
+  readVersion++
+  if (!saving.value) void flushDraft()
+  window.removeEventListener('mcr-back', handleBack)
+  document.removeEventListener('visibilitychange', background)
+})
+onLoad(() => {
+  window.addEventListener('mcr-back', handleBack)
+  document.addEventListener('visibilitychange', background)
+})
 onShow(async () => {
-  if (saving.value) return
+  if (saving.value || handDialog.value === 'score' || handDialog.value === 'penalty') return
   const version = ++readVersion
   const saved = await currentMatch()
   if (readVersion !== version) return
@@ -118,12 +148,67 @@ onShow(async () => {
   setPageTitle(saved.name ? `${title} · ${saved.name}` : title)
 })
 
-async function persist(next: MatchRecord, errorMessage: string) {
+// Autosaves are serialized with one another and drained before any explicit
+// save. A late draft can never put a just-confirmed hand back in roundDrafts.
+let timer: ReturnType<typeof setTimeout> | undefined
+let queued: Promise<boolean> | undefined
+let lastDraft = ''
+
+function background() {
+  if (document.hidden && !saving.value) void flushDraft()
+}
+function handleBack(event: Event) {
+  if (!showNameModal.value && !handDialog.value && !showResetModal.value && !showChaseModal.value) return
+  event.preventDefault()
+  if (saving.value) return
+  if (identitySeat.value >= 0) identitySeat.value = -1
+  else if (showNameModal.value) closeNameEditor()
+  else if (showResetModal.value) showResetModal.value = false
+  else if (showChaseModal.value) showChaseModal.value = false
+  else if (handDialog.value !== 'score') closeHandPanel()
+  else if (fanDetails.value) fanDetails.value = false
+  else void closeScoreEditor()
+}
+
+function flushDraft(): Promise<boolean> {
+  clearTimeout(timer)
+  if (handDialog.value !== 'score' && handDialog.value !== 'penalty') return Promise.resolve(true)
+  const index = roundIndex.value
+  const copy = cloneRecord(draft.value)
+  const key = JSON.stringify(copy)
+  if (!queued && key === lastDraft) return Promise.resolve(true)
+  const write = async () => {
+    if (key === lastDraft) return true
+    try {
+      const saved = state.value
+      const clean = discardRoundDraft(saved, index)
+      const next = JSON.stringify(openRoundDraft(clean, index)) === key ? clean : stageRound(saved, index, copy)
+      state.value = await matchStore.updateMatch(next, saved, false)
+      lastDraft = key
+      return true
+    } catch {
+      showMessage(tr('暂存失败，请保留当前页面重试', 'Draft not saved. Stay here and retry.'))
+      return false
+    }
+  }
+  const task = (queued ?? Promise.resolve(true)).then(write)
+  queued = task
+  return task.finally(() => { if (queued === task) queued = undefined })
+}
+
+watch(draft, () => {
+  clearTimeout(timer)
+  if (!saving.value && handDialog.value === 'score') timer = setTimeout(() => void flushDraft(), 300)
+}, { deep: true })
+
+async function persist(next: MatchRecord, errorMessage: string, checkpoint = true) {
   if (saving.value || !state.value.id) return false
+  clearTimeout(timer)
   saving.value = true
   readVersion++
   try {
-    state.value = await matchStore.updateMatch(next, state.value)
+    await queued
+    state.value = await matchStore.updateMatch(next, state.value, checkpoint)
     return true
   } catch {
     showMessage(errorMessage)
@@ -158,24 +243,51 @@ function openNameEditor() {
       }
     }
     nameDraft.value = [...state.value.names]
+    chosenIds.value = ['', '', '', '']
+    identitySeat.value = -1
     nameError.value = ''
     showNameModal.value = true
+    readingRoster.value = true
+    Promise.resolve(matchStore.headers()).then(rows => { roster.value = rosterOf(rows.matches) })
+      .catch(() => { nameError.value = tr('无法读取历史选手，请检查存档', 'Could not read the player list.') })
+      .finally(() => { readingRoster.value = false })
   }).exec()
 }
 
 function closeNameEditor() {
+  identitySeat.value = -1
   hideKeyboard()
   showNameModal.value = false
   // Keep the table pinned while the keyboard dismissal animation finishes.
   releaseNameLayout = setTimeout(() => { lockedScoreStyle.value = undefined }, 350)
 }
 
+function identityFor(i: number) {
+  const known = candidates(roster.value, nameDraft.value[i])
+  return chosenIds.value[i] || playerId(state.value, i) || (known.length === 1 ? known[0].id : '')
+}
+function identityLabel(i: number) {
+  const id = identityFor(i)
+  return id ? '#' + playerCode(id) : tr('编号', 'ID')
+}
+function chooseIdentity(player?: Player) {
+  const i = identitySeat.value
+  nameError.value = ''
+  chosenIds.value[i] = player?.id ?? newPlayerId()
+  if (player && player.id !== playerId(state.value, i)) nameDraft.value[i] = player.name
+  identitySeat.value = -1
+}
+
 async function confirmNames() {
   const names = nameDraft.value.map((name) => name.trim())
-  const error = validateNames(names)
+  const error = validateNames(names, names.map((_, i) => identityFor(i)))
   nameError.value = error ? translateError(error, 'Check the player names.') : ''
-  if (!nameError.value && await persist({ ...state.value, names }, tr('姓名保存失败，请重试', 'Could not save names. Try again.'))) {
-    closeNameEditor()
+  if (nameError.value || readingRoster.value) return
+  try {
+    const next = assignPlayers(state.value, names, chosenIds.value, roster.value, Date.now())
+    if (await persist(next, tr('姓名保存失败，请重试', 'Could not save names. Try again.'))) closeNameEditor()
+  } catch (error) {
+    nameError.value = translateError(error instanceof Error ? error.message : '姓名保存失败', 'Check player IDs.')
   }
 }
 
@@ -215,6 +327,8 @@ function canEditRow(index: number) {
 function openScoreEditor(index: number) {
   if (!isStarted.value || (!canEditRow(index) && !state.value.records[index])) return
   draft.value = openRoundDraft(state.value, index)
+  lastDraft = JSON.stringify(draft.value)
+  resumed.value = !!state.value.roundDrafts?.[index]
   fanDetails.value = false
   roundIndex.value = index
   handDialog.value = 'score'
@@ -226,9 +340,18 @@ function openHandDetail(index: number) {
   handDialog.value = 'detail'
 }
 
-function closeScoreEditor() {
+function dismissEditor() {
+  clearTimeout(timer)
   handDialog.value = undefined
   hideKeyboard()
+}
+
+async function closeScoreEditor() {
+  if (saving.value) return
+  saving.value = true
+  try {
+    if (await flushDraft()) dismissEditor()
+  } finally { saving.value = false }
 }
 
 function invalidNumber() {
@@ -257,7 +380,7 @@ async function updatePenalty(change: Penalty | number) {
       ? revokePenalty(draft.value, change)
       : applyPenalty(draft.value, change)
     const next = stageRound(state.value, roundIndex.value, updated)
-    if (!await persist(next, message)) return
+    if (!await persist(next, message, false)) return
     openScoreEditor(roundIndex.value)
     hideKeyboard()
   } catch (error) {
@@ -268,13 +391,13 @@ async function updatePenalty(change: Penalty | number) {
 
 async function discardTemporaryEdit() {
   const next = discardRoundDraft(state.value, roundIndex.value)
-  if (await persist(next, tr('未能清除暂存，请重试', 'Could not discard the draft. Try again.'))) {
+  if (await persist(next, tr('未能清除暂存，请重试', 'Could not discard the draft. Try again.'), false)) {
     openScoreEditor(roundIndex.value)
   }
 }
 
 function adjustFan(delta: number) {
-  draft.value.fan = Math.max(MIN_FAN, (Number(draft.value.fan) || MIN_FAN) + delta)
+  draft.value = enterFan(draft.value, Math.max(MIN_FAN, (Number(draft.value.fan) || MIN_FAN) + delta))
 }
 
 function selectWinner(index: number) {
@@ -305,7 +428,7 @@ async function saveScoreRecord() {
   const message = '本盘计分保存失败，请重试'
   try {
     const next = recordRound(state.value, roundIndex.value, draft.value, Date.now())
-    if (await persist(next, tr(message, fallback))) closeScoreEditor()
+    if (await persist(next, tr(message, fallback))) dismissEditor()
   } catch (error) {
     showMessage(translateError(error instanceof Error ? error.message : message, fallback))
   }
@@ -318,7 +441,7 @@ async function saveScoreRecord() {
       <view class="score-table">
         <view class="info-row info-dark">
           <view class="info-label fit-cell"><text class="fit-text">{{ tr('选手姓名', 'Players') }}</text></view>
-          <view v-for="(wind, index) in windLabels" :key="wind">{{ state.names[index] || tr('未设置', 'Not set') }}</view>
+          <view v-for="(wind, index) in windLabels" :key="wind">{{ displayNames[index] || tr('未设置', 'Not set') }}</view>
           <button class="info-action" @tap="openNameEditor">{{ tr('编辑', 'Edit') }}</button>
         </view>
         <view class="info-row">
@@ -402,16 +525,32 @@ async function saveScoreRecord() {
 
     <view v-if="showNameModal" class="modal-mask name-modal-mask" :style="nameModalStyle">
       <view class="modal-card small-modal">
+        <template v-if="identitySeat >= 0">
+          <view class="modal-title">{{ tr('选择选手编号', 'Choose player ID') }}</view>
+          <view class="identity-note">{{ tr('改名时沿用原编号。同名不同人请选择新编号。', 'Keep the ID when renaming. Use a new ID for a different person.') }}</view>
+          <scroll-view class="identity-list" scroll-y>
+            <button v-for="p in identityChoices" :key="p.id" class="identity-choice" @tap="chooseIdentity(p)">{{ p.name }} · #{{ playerCode(p.id) }}</button>
+          </scroll-view>
+          <view class="modal-actions">
+            <button class="ghost-button" @tap="identitySeat = -1">{{ tr('返回', 'Back') }}</button>
+            <button class="primary-button new-identity" @tap="chooseIdentity()">{{ tr('新建编号', 'New ID') }}</button>
+          </view>
+        </template>
+        <template v-else>
         <view class="modal-title">{{ tr('编辑选手姓名', 'Edit player names') }}</view>
         <view v-for="(wind, index) in windLabels" :key="wind" class="name-input-row">
           <text class="name-wind">{{ wind }}</text>
-          <ScoreInput v-model="nameDraft[index]" class="name-input" maxlength="12" :placeholder="tr('输入姓名', 'Enter name')" />
+          <ScoreInput v-model="nameDraft[index]" class="name-input" maxlength="12" :placeholder="tr('输入姓名', 'Enter name')"
+            @update:model-value="nameError = ''" />
+          <button class="identity-link" :disabled="readingRoster" @tap="hideKeyboard(); identitySeat = index">{{ identityLabel(index) }}</button>
         </view>
+        <view class="identity-note">{{ tr('同名默认沿用编号，点编号可区分不同选手。', 'Same name uses the same ID. Tap an ID to choose another player.') }}</view>
         <view v-if="nameError" class="name-error">{{ nameError }}</view>
         <view class="modal-actions">
           <button class="ghost-button" @tap.stop="closeNameEditor">{{ tr('取消', 'Cancel') }}</button>
-          <button class="primary-button" @tap.stop="confirmNames">{{ tr('保存', 'Save') }}</button>
+          <button class="primary-button" :disabled="readingRoster" @tap.stop="confirmNames">{{ tr('保存', 'Save') }}</button>
         </view>
+        </template>
       </view>
     </view>
 
@@ -423,20 +562,21 @@ async function saveScoreRecord() {
             {{ tr('本盘处罚', 'Penalties') }}{{ draft.penalties?.length ? ' · ' + draft.penalties.length : '' }}
           </button>
         </view>
-        <view v-if="hasDraft" class="draft-notice">
+        <view v-if="hasDraft && resumed" class="draft-notice">
           <text>{{ tr('已暂存，确定后结算', 'Saved draft. Confirm to score.') }}</text>
           <button class="discard-draft" @tap="discardTemporaryEdit">{{ tr('还原本盘', 'Revert hand') }}</button>
         </view>
         <view class="fan-control">
           <button v-for="delta in [-10, -5, -1]" :key="delta" class="step-button" :disabled="draft.draw" @tap="adjustFan(delta)">{{ delta }}</button>
-          <ScoreInput v-model="draft.fan" class="fan-input" type="number" :disabled="draft.draw" />
+          <ScoreInput :model-value="draft.fanText ?? draft.fan" signed-integer class="fan-input" maxlength="16" :label="tr('番数', 'Fan')" :disabled="draft.draw"
+            @update:model-value="draft = enterFan(draft, $event)" />
           <text>{{ tr('番', 'fan') }}</text>
           <button v-for="delta in [1, 5, 10]" :key="delta" class="step-button" :disabled="draft.draw" @tap="adjustFan(delta)">+{{ delta }}</button>
           <checkbox-group @change="changeDraw"><label class="draw-label"><checkbox value="draw" :checked="draft.draw" color="#303030" />{{ tr('荒庄', 'Draw') }}</label></checkbox-group>
         </view>
 
         <view class="player-grid">
-          <view v-for="(name, index) in state.names" :key="index" class="form-player">
+          <view v-for="(name, index) in displayNames" :key="index" class="form-player">
             <text class="player-name">{{ name || windLabels[index] }}</text>
             <button v-if="!draft.draw" class="player-choice win-choice"
               :class="{ selected: draft.winner === index }" :disabled="isWinBlocked(draft, index)" @tap="selectWinner(index)">
@@ -482,7 +622,7 @@ async function saveScoreRecord() {
           </view>
         </scroll-view>
         <view class="modal-actions">
-          <button class="ghost-button" @tap.stop="closeScoreEditor">{{ tr('关闭', 'Close') }}</button>
+          <button class="ghost-button" @tap.stop="closeScoreEditor">{{ tr('暂存关闭', 'Save draft') }}</button>
           <button class="primary-button" @tap.stop="saveScoreRecord">{{ tr('确定', 'OK') }}</button>
         </view>
       </view>
@@ -491,7 +631,7 @@ async function saveScoreRecord() {
     <view v-if="handDialog === 'penalty' || handDialog === 'detail'" class="modal-mask hand-mask" :class="{ 'penalty-mask': handDialog === 'penalty' }">
       <view class="modal-card hand-panel">
         <view class="modal-title">{{ displayRounds[roundIndex] }} · {{ handDialog === 'penalty' ? tr('本盘处罚', 'Penalties') : tr('本盘明细', 'Hand details') }}</view>
-        <HandPanel :key="handDialog" :mode="handDialog" :names="state.names" :winds="windLabels"
+        <HandPanel :key="handDialog" :mode="handDialog" :names="displayNames" :winds="windLabels"
           :hand="handDialog === 'penalty' ? draft : confirmedHand" :has-draft="hasDraft"
           :can-edit="isStarted" @penalty="updatePenalty" @edit="openScoreEditor(roundIndex)"
           @back="closeHandPanel" />
@@ -701,6 +841,11 @@ async function saveScoreRecord() {
 .modal-title { margin-bottom: 10px; color: #171717; font-size: 18px; line-height: 1.25; font-weight: 750; }
 .small-modal { max-width: 304px; }
 .name-modal-mask .small-modal { max-height: 100%; }
+.identity-note { color: #666; font-size: 12px; line-height: 1.5; }
+.identity-list { max-height: 38vh; }
+.identity-link, .identity-choice { margin: 0; background: #f5f5f5; color: #35393e; font-size: 12px; border-radius: 5px; line-height: 36px; padding: 0 5px; }
+.identity-link { min-width: 74px; font-size: 11px; }
+.identity-choice { width: 100%; margin: 6px 0; }
 .score-modal, .chase-modal, .hand-panel { max-width: 440px; }
 .hand-mask { padding-top: calc(var(--window-top, 44px) + 6px); padding-bottom: max(20px, env(safe-area-inset-bottom)); }
 .hand-mask .modal-card { max-height: min(90vh, 100%); }

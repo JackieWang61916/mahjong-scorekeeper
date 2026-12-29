@@ -10,6 +10,8 @@ import com.example.mcrmahjong.data.ExportFile
 import com.example.mcrmahjong.data.MatchFiles
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.InputStreamReader
+import java.io.Reader
 import java.util.concurrent.Executors
 
 /** A message port transferred only to the bundled top-level page, never to arbitrary frames. */
@@ -17,6 +19,7 @@ internal class MatchChannel(private val activity: Activity) {
   private var port: WebMessagePort? = null
   private var pendingSave: ((Uri?) -> Unit)? = null
   private var export: ExportFile? = null // worker thread only
+  private var input: Reader? = null
 
   fun attach(view: WebView, origin: Uri) {
     if (port != null) return
@@ -36,7 +39,7 @@ internal class MatchChannel(private val activity: Activity) {
     port = null
     pendingSave?.invoke(null)
     pendingSave = null
-    worker.execute { cancelExport() }
+    worker.execute { cancelExport(); closeInput() }
   }
 
   private fun cancelExport() {
@@ -56,7 +59,7 @@ internal class MatchChannel(private val activity: Activity) {
     }
     val op = request.optString("op")
     try {
-      val store = files ?: MatchFiles(activity.filesDir).also { files = it }
+      val store = files ?: MatchFiles(activity.filesDir, activity.cacheDir).also { files = it }
       when (op) {
         "ready" -> reply(store.ready)
         "importStart" -> reply(store.beginImport(request.getInt("count")))
@@ -70,11 +73,35 @@ internal class MatchChannel(private val activity: Activity) {
           reply(true)
         }
         "count" -> reply(store.count())
+        "headers" -> reply(store.headersPage(request.getInt("offset")))
         "page" -> reply(JSONArray(store.page(request.getInt("offset"), request.getInt("limit"))))
+        "byIds", "existing" -> {
+          val ids = request.getJSONArray("ids")
+          require(ids.length() <= 256)
+          val result = JSONArray()
+          for (i in 0 until ids.length()) {
+            val id = ids.getString(i)
+            if (op == "existing") result.put(store.contains(id))
+            else result.put(runCatching { store.read(id) }.getOrNull() ?: JSONObject.NULL)
+          }
+          reply(result)
+        }
+        "snapshots" -> reply(store.savedPage(request.optString("id").ifEmpty { null }, request.getInt("offset")))
+        "restore" -> {
+          val id = request.optString("id").ifEmpty { null }
+          val previous = if (request.isNull("previous")) null else request.getString("previous")
+          store.restore(id, request.getString("key"), request.getString("raw"), previous)
+          reply(true)
+        }
+        "openJson" -> activity.runOnUiThread {
+          if (client !== port || pendingSave != null) reply(null, false) else chooseSource(::reply)
+        }
+        "readJson" -> reply(readChunk())
+        "closeJson" -> { closeInput(); reply(true) }
         "get" -> reply(store.read(request.getString("id")))
         "put" -> {
           val previous = if (request.isNull("previous")) null else request.getString("previous")
-          store.put(request.getString("raw"), previous)
+          store.put(request.getString("raw"), previous, request.optBoolean("checkpoint", true))
           reply(true)
         }
         "remove" -> {
@@ -94,12 +121,12 @@ internal class MatchChannel(private val activity: Activity) {
           cancelExport()
           reply(true)
         }
-        "saveExcel", "saveJson" -> {
-          if (op == "saveJson") {
+        "saveExcel", "saveJson", "saveArchive" -> {
+          if (op != "saveExcel") {
             cancelExport()
-            val match = checkNotNull(store.read(request.getString("id")))
             export = ExportFile(activity.cacheDir, false)
-            checkNotNull(export).writeJson(match)
+            if (op == "saveArchive") checkNotNull(export).writeArchive(store)
+            else checkNotNull(export).writeJson(checkNotNull(store.read(request.getString("id"))))
           }
           val ready = checkNotNull(export)
           ready.finish()
@@ -117,7 +144,59 @@ internal class MatchChannel(private val activity: Activity) {
         else -> reply(null, false)
       }
     } catch (_: Exception) {
+      if (op == "readJson") closeInput()
       if (op.startsWith("excel") || op.startsWith("save")) cancelExport()
+      reply(null, false)
+    }
+  }
+
+  private fun closeInput() {
+    runCatching { input?.close() }
+    input = null
+  }
+
+  private fun readChunk(): String? {
+    val reader = checkNotNull(input)
+    val buffer = CharArray(65537)
+    var n = reader.read(buffer, 0, buffer.size - 1)
+    if (n < 0) {
+      closeInput()
+      return null
+    }
+    if (buffer[n - 1].isHighSurrogate()) {
+      val low = reader.read()
+      check(low >= 0 && low.toChar().isLowSurrogate())
+      buffer[n++] = low.toChar()
+    }
+    return String(buffer, 0, n)
+  }
+
+  @Suppress("DEPRECATION")
+  private fun chooseSource(reply: (Any?, Boolean) -> Unit) {
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+      addCategory(Intent.CATEGORY_OPENABLE)
+      type = "*/*"
+      putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
+    }
+    pendingSave = { uri ->
+      worker.execute {
+        closeInput()
+        if (uri == null) reply(false, true)
+        else try {
+          require(uri.scheme == "content")
+          val stream = checkNotNull(activity.contentResolver.openInputStream(uri))
+          input = InputStreamReader(stream, Charsets.UTF_8.newDecoder()).buffered()
+          reply(true, true)
+        } catch (_: Exception) {
+          closeInput()
+          reply(null, false)
+        }
+      }
+    }
+    try {
+      activity.startActivityForResult(intent, SAVE_DOCUMENT)
+    } catch (_: Exception) {
+      pendingSave = null
       reply(null, false)
     }
   }

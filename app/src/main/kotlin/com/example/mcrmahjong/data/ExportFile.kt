@@ -17,6 +17,21 @@ internal class ExportFile(cacheDir: File, private val excel: Boolean) {
     file.writeText(raw)
   }
 
+  fun writeArchive(store: MatchFiles) {
+    check(!excel)
+    val count = store.count()
+    file.bufferedWriter().use { out ->
+      out.write("""{"format":"mcr-matches","version":1,"exportedAt":${System.currentTimeMillis()},"matches":[""")
+      for (offset in 0 until count step 64) {
+        store.page(offset, 64).forEachIndexed { i, row ->
+          if (offset + i > 0) out.write(",")
+          out.write(checkNotNull(row))
+        }
+      }
+      out.write("]}")
+    }
+  }
+
   fun writePart(name: String, text: String) {
     check(excel)
     require(name in fixedParts || sheet.matches(name))

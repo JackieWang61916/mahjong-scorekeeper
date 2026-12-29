@@ -2,7 +2,6 @@ import {
   computed, getCurrentInstance, nextTick, onActivated, onBeforeUnmount, onDeactivated,
   onMounted, reactive, watch, type CSSProperties, type ShallowRef,
 } from 'vue'
-import type { MatchRecord } from '../core/matches'
 
 // Every stride includes the following flex gap. The rendered cards already
 // supply the gaps between them, so each omitted card needs exactly one stride.
@@ -24,7 +23,7 @@ export function historyRange(offsets: number[], top: number, height: number) {
   return { start, end, before: offsets[start], after: offsets[count] - offsets[end] }
 }
 
-export function useHistoryWindow(items: ShallowRef<MatchRecord[]>) {
+export function useHistoryWindow<T extends { id: string }>(items: ShallowRef<T[]>) {
   const page = getCurrentInstance()
   // styles.css clips html/body, so this WebView scrolls #app, not the window.
   const host = document.getElementById('app') ?? window

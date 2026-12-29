@@ -30,6 +30,12 @@ function currentRound(row: RoundRecord, draft = false): boolean {
     if (draft) penaltyTotals(row.penalties)
     else roundChanges(row)
   }
+  if (row.fanText !== undefined && (!draft || typeof row.fanText !== 'string' || row.fanText.length > 140)) invalid()
+  if (row.fanResult !== undefined) {
+    const r = row.fanResult
+    if (!r || typeof r.version !== 'string' || !Number.isSafeInteger(r.suggested)
+      || ![r.counted, r.ignored].every(ids => Array.isArray(ids) && ids.every(Number.isSafeInteger))) invalid()
+  }
   if (draft) {
     if (![winner, discarder].every(seat => seat === -1 || playerIndexes.includes(seat))) invalid()
   } else if (!draw && fan > 0 && (!playerIndexes.includes(Number(winner))
@@ -53,6 +59,11 @@ export function checkedMatch(match: MatchRecord, index: number): MatchRecord {
     || (match.names !== undefined && (!Array.isArray(match.names) || match.names.length > 4
       || !match.names.every(name => typeof name === 'string')))) invalid()
 
+  if (match.playerIds !== undefined && (!Array.isArray(match.playerIds) || match.playerIds.length !== 4
+    || match.playerIds.some(id => typeof id !== 'string' || !id || id.length > 256)
+    || new Set(match.playerIds).size !== 4)) invalid()
+  if (match.playerUpdatedAt !== undefined && (!Array.isArray(match.playerUpdatedAt)
+    || match.playerUpdatedAt.length !== 4 || !match.playerUpdatedAt.every(Number.isFinite))) invalid()
   let legacy = !match.id || match.name === undefined || match.names?.length !== 4 || !match.records
   for (const time of [match.createdAt, match.startTime, match.endTime]) {
     if (time !== undefined && !numeric(time)) invalid()
@@ -164,7 +175,7 @@ export function mergeMatch(previous: MatchRecord, match: MatchRecord): MatchReco
     ...previous, ...next,
     roundDrafts: next.roundDrafts,
     records: next.records.map((row, i) => ({
-      ...previous.records[i], ...row, penalties: row.penalties, fanContext: row.fanContext,
+      ...previous.records[i], ...row, penalties: row.penalties, fanContext: row.fanContext, fanResult: row.fanResult,
     })),
   }
 }

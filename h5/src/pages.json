@@ -21,6 +21,14 @@
       "style": {
         "navigationBarTitleText": ""
       }
+    },
+    {
+      "path": "pages/stats/index",
+      "style": { "navigationBarTitleText": "个人战绩" }
+    },
+    {
+      "path": "pages/data/index",
+      "style": { "navigationBarTitleText": "数据管理" }
     }
   ],
   "globalStyle": {

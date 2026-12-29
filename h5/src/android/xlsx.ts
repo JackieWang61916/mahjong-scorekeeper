@@ -30,6 +30,7 @@ function styles() {
     cells.push(xf(4, fill), xf(4, fill, 0, 'center'), xf(5, fill, 165, 'center'),
       xf(6, fill, 165, 'center'), xf(4, fill, 164, 'center'))
   }
+  cells.push(xf(4, 0, 10, 'center'), xf(4, 3, 10, 'center'))
   return XML + '<styleSheet xmlns="' + MAIN + '">' +
     '<numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy-mm-dd hh:mm:ss"/>' +
     '<numFmt numFmtId="165" formatCode="+#,##0;-#,##0;0"/></numFmts>' +
@@ -71,6 +72,8 @@ function dataRow(sheet: ReportSheet, values: Row, n: number) {
       if (value < 0 || value >= 253402272000000) return textCell(ref, base, formatTimestamp(value))
       value = (Math.floor(value / 1000) + 28800) / 86400 + 25569
       style = base + 4
+    } else if (sheet.percentages?.includes(col)) {
+      style = n % 2 === 0 ? 14 : 15
     } else {
       const deduction = value < 0 && sheet.penaltyColumns?.includes(col)
       if (sheet.scores?.includes(col) && Number.isInteger(value)) style = base + (deduction ? 3 : 2)

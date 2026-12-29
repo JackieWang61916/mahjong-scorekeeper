@@ -55,7 +55,7 @@ test('空对局、同名对局、点和与英文导出保持可区分的 ID 和�
   a.records[0].discarder = 3
   delete a.roundDrafts
   const sheets = matchReport([a, b], 'en')
-  assert.equal(sheets.length, 4)
+  assert.equal(sheets.length, 7)
   assert.equal(sheets[0].rows(b, 2).length, 4)
   assert.equal(sheets[0].rows(b, 2)[0].at(-1), b.id)
   assert.deepEqual(sheets[1].rows(a, 1)[0].slice(10, 14), ['Discard win', '乙&丙', '四', 8])
@@ -74,7 +74,7 @@ test('Excel 单元格采用文本或数字类型，转义特殊字符，保留�
   assert.match(xml, /甲&lt;4&gt;/)
   assert.match(xml, /<v>-59<\/v>/)
   assert.doesNotMatch(xml, /<f[ >]/)
-  assert.match(xml, /<autoFilter ref="A3:M7"/)
+  assert.match(xml, /<autoFilter ref="A3:N7"/)
   assert.throws(() => [...workbookParts([], 'zh')])
 })
 

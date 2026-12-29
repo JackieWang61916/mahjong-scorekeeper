@@ -8,6 +8,18 @@ A bilingual Android scorekeeper for four-player Mahjong Competition Rules (MCR) 
 
 [Use the scorekeeper](#use-the-scorekeeper) · [Build and run](#build-and-run) · [Project layout](#project-layout) · [Data and tests](#data-and-tests)
 
+## Android v0.1.8
+
+The four-player scoreboard keeps its dimensions. The editor validates whole-number fan entries of at least 8 and checks the win type against counted tags. Adding or removing notes without changing the subtotal preserves a manual entry. The editor saves pending changes after a 300 ms pause, on close, and when leaving the app. Confirming a hand commits the score.
+
+Open **History → Stats** to search by name or ID. Select a player for averages, placement, streaks, fan frequencies, penalties and head-to-head comparisons. Open **More → Score trend** on a match to view cumulative points and isolate a player's line. Match averages, first places, streaks and head-to-head results use completed matches. Tied leaders share first. Win and deal-in rates use all confirmed hands. Self-draw rate uses winning hands.
+
+Names in old records are grouped by their original spelling. Use **Edit** to assign IDs to different people with the same name or retain an ID when renaming. Players with identical names at the same table require different IDs and are distinguished by starting seat.
+
+History loads 32 games at a time. Filter by player, match name, creation date (UTC+8) or status. **Data** backs up all current games and drafts and imports a single game or an archive. Review the preview before importing. Existing game IDs are skipped. Interrupted imports can be retried. The import limit is 32 × 1024 × 1024 UTF-16 code units.
+
+**More → Saved versions** keeps five prior versions per match. Restoring creates a checkpoint first. **Data → Recycle bin** restores removed games. Older versions and recycled games stay in app storage and are excluded from exported archives. Back up outside the app before uninstalling. Excel exports support current filters and include **Player stats**, **Match results**, **Fan frequency** and separate counted and excluded tags. Earlier records show estimates without changing confirmed points.
+
 ## Android v0.1.7
 
 The hand editor supports 82 fan tags. Dark tags count toward the subtotal. Crossed-out tags stay in the notes. Removing a higher pattern restores any eligible tags. Suggested points start at 8 fan before flowers.
@@ -91,7 +103,7 @@ Open the URL printed in the terminal. The browser preview and the Android app us
 
 ## Data and tests
 
-The Android app stores UTF-8 JSON files in its private `files/matches/` directory. Filenames combine a sequence number with a digest of the match ID. The browser preview uses separate browser storage. The app runs offline and does not sync matches across devices. Export records you want to keep before uninstalling or clearing app data. JSON import is unavailable in this version.
+The Android app stores UTF-8 JSON files in its private `files/matches/` directory. Filenames combine a sequence number with a digest of the match ID. The search index can be rebuilt. The browser preview uses separate browser storage. The app runs offline and does not sync matches across devices.
 
 If a file cannot be read, the history page flags it and leaves it untouched. You can still open and export individual readable matches. The combined export is disabled to avoid silently omitting records. The repository tests use fictional players, hand-built tile sets, and simulated storage.
 

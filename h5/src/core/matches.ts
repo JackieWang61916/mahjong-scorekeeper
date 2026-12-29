@@ -18,6 +18,9 @@ export type RoundRecord = {
   discarder: number
   draw: boolean
   fanIds: number[]
+  // Incomplete input is kept only in an unconfirmed draft.
+  fanText?: string
+  fanResult?: { version: string; counted: number[]; ignored: number[]; suggested: number }
   fanContext?: FanContext
   penalties?: Penalty[]
 }
@@ -29,6 +32,8 @@ export type MatchRecord = {
   startTime: number
   endTime: number
   names: string[]
+  playerIds?: string[]
+  playerUpdatedAt?: number[]
   records: RoundRecord[]
   // Pending edits never participate in totals or the count of confirmed hands.
   roundDrafts?: Record<number, RoundRecord>
@@ -41,6 +46,9 @@ export function emptyRound(): RoundRecord {
 export function cloneRecord(record: RoundRecord): RoundRecord {
   const copy = { ...record, adjustments: [...record.adjustments], fanIds: [...record.fanIds] }
   if (record.fanContext) copy.fanContext = { ...record.fanContext }
+  if (record.fanResult) copy.fanResult = {
+    ...record.fanResult, counted: [...record.fanResult.counted], ignored: [...record.fanResult.ignored],
+  }
   if (record.penalties) copy.penalties = clonePenalties(record.penalties)
   return copy
 }
@@ -68,16 +76,21 @@ export function newMatchRecord(id: string, now: number): MatchRecord {
   return { id, name: formatMatchName(now), createdAt: now, startTime: 0, endTime: 0, names: ['', '', '', ''], records: [] }
 }
 
-export function validateNames(names: string[]): string {
+export function validateNames(names: string[], ids?: string[]): string {
   const trimmed = names.map((name) => name.trim())
   if (trimmed.length !== playerIndexes.length || trimmed.some((name) => !name)) return '请输入四名参赛选手姓名'
-  if (new Set(trimmed).size !== trimmed.length) return '参赛选手姓名不能相同'
+  if (new Set(trimmed).size !== trimmed.length) {
+    if (!ids) return '参赛选手姓名不能相同'
+    const repeated = trimmed.map((n, i) => trimmed.indexOf(n) !== trimmed.lastIndexOf(n) ? ids[i] : null)
+      .filter(id => id !== null)
+    if (repeated.some(id => !id) || new Set(repeated).size !== repeated.length) return '同名选手请先选择编号'
+  }
   return ''
 }
 
 export function startMatchRecord(match: MatchRecord, now: number): MatchRecord {
   if (match.startTime) return match
-  const error = validateNames(match.names)
+  const error = validateNames(match.names, match.playerIds)
   if (error) throw new Error(error)
   return { ...match, names: match.names.map((name) => name.trim()), startTime: now, endTime: 0, records: [] }
 }
@@ -85,23 +98,37 @@ export function startMatchRecord(match: MatchRecord, now: number): MatchRecord {
 export function toggleRoundFan(record: RoundRecord, id: number): RoundRecord {
   if (record.draw || !FAN_BY_ID.has(id)) return record
   const fanIds = record.fanIds.includes(id) ? record.fanIds.filter((value) => value !== id) : [...record.fanIds, id]
-  return suggestRoundFan({ ...record, fanIds })
+  return suggestRoundFan({ ...record, fanIds }, {}, record)
 }
 
-// Only an explicit tag or condition edit updates the input. Reading, resuming,
-// confirming and exporting a hand all preserve its recorded or manual value.
-export function suggestRoundFan(record: RoundRecord, change: FanContext = {}): RoundRecord {
+export function enterFan(record: RoundRecord, value: string | number): RoundRecord {
+  const text = String(value)
+  const next = { ...record, fan: 0 }
+  if (/^\d+$/.test(text) && Number.isSafeInteger(Number(text))) {
+    next.fan = Number(text)
+    delete next.fanText
+  } else next.fanText = text
+  return next
+}
+
+// Changing a note without changing the subtotal must not erase manual input.
+// Calling with no change is the explicit "Use suggestion" action.
+export function suggestRoundFan(record: RoundRecord, change: FanContext = {}, before?: RoundRecord): RoundRecord {
   if (record.draw) return record
   const next = { ...record.fanContext, ...change }
-  const { context, suggestedFan } = validateFanSelection(record.fanIds, next)
-  const result = { ...record, fan: suggestedFan }
+  const { context, suggestedFan, total } = validateFanSelection(record.fanIds, next)
+  const prior = before ?? (Object.keys(change).length ? record : undefined)
+  const previous = prior && validateFanSelection(prior.fanIds, prior.fanContext)
+  const result = previous && previous.total === total && previous.suggestedFan === suggestedFan
+    ? { ...record } : enterFan(record, suggestedFan)
+  delete result.fanResult
   if (context) result.fanContext = context
   else delete result.fanContext
   return result
 }
 
-export function fanName(record: RoundRecord): string {
-  if (record.draw || record.fan <= 0) return '荒庄'
+export function fanName(record: RoundRecord, draft = false): string {
+  if (record.draw || (!draft && record.fan <= 0)) return '荒庄'
   const names = record.fanIds.map(id => {
     const name = FAN_BY_ID.get(id)?.name
     if (id === 81 && record.fanContext?.flowerCount) return name + '×' + record.fanContext.flowerCount
@@ -131,7 +158,9 @@ function checkHandIndex(match: MatchRecord, index: number) {
 export function openRoundDraft(match: MatchRecord, index: number): RoundRecord {
   checkHandIndex(match, index)
   const saved = match.roundDrafts?.[index] ?? match.records[index]
-  return saved ? cloneRecord(saved) : { ...emptyRound(), fan: MIN_FAN }
+  const draft = saved ? cloneRecord(saved) : { ...emptyRound(), fan: MIN_FAN }
+  delete draft.fanResult
+  return draft
 }
 
 export function stageRound(match: MatchRecord, index: number, draft: RoundRecord): MatchRecord {
@@ -142,6 +171,7 @@ export function stageRound(match: MatchRecord, index: number, draft: RoundRecord
     if (isWinBlocked(draft, draft.winner)) throw new Error('受罚选手本盘停和')
   }
   const snapshot = cloneRecord(draft)
+  delete snapshot.fanResult
   snapshot.adjustments = adjustments(draft.adjustments)
   snapshot.fan = finiteNumber(draft.fan, MIN_FAN)
   return { ...match, roundDrafts: { ...match.roundDrafts, [index]: snapshot } }
@@ -157,26 +187,43 @@ export function discardRoundDraft(match: MatchRecord, index: number): MatchRecor
   return next
 }
 
+export function scoringError(draft: RoundRecord): string {
+  if (draft.draw) return ''
+  if (draft.fanText !== undefined || !Number.isSafeInteger(draft.fan) || draft.fan < MIN_FAN) return '请输入至少 8 番的整数'
+  if (!Number.isSafeInteger((draft.fan + 8) * 3)) return '番数超出范围'
+  if (!playerIndexes.includes(draft.winner) || !playerIndexes.includes(draft.discarder)) return '请选择和牌者与点炮者，或勾选荒庄'
+  const self = draft.winner === draft.discarder
+  const selection = validateFanSelection(draft.fanIds, draft.fanContext)
+  if (selection.context?.flowerWin && !self) return '补花成和请选择自摸'
+  if (selection.effectiveIds.some(id => [44, 46, 56, 80].includes(id)) && !self) return '所选番种要求自摸，请检查点炮者'
+  if (selection.effectiveIds.some(id => [43, 45, 47, 52, 59].includes(id)) && self) return '所选番种要求点和，请检查点炮者'
+  return ''
+}
+
+export function reviewFans(record: RoundRecord) {
+  if (record.draw) return { version: '', counted: [], ignored: [], suggested: 0 }
+  if (record.fanResult) return record.fanResult
+  const result = validateFanSelection(record.fanIds, record.fanContext)
+  return { version: '', counted: result.effectiveIds, ignored: result.ignoredIds, suggested: result.suggestedFan }
+}
+
 export function recordRound(match: MatchRecord, index: number, draft: RoundRecord, now: number): MatchRecord {
   checkHandIndex(match, index)
   if (draft.penalties !== undefined) validatePenalties(draft.penalties)
   if (!draft.draw && isWinBlocked(draft, draft.winner)) throw new Error('受罚选手本盘停和')
-  if (!draft.draw && (!playerIndexes.includes(draft.winner) || !playerIndexes.includes(draft.discarder))) {
-    throw new Error('请选择和牌者与点炮者，或勾选荒庄')
-  }
+  const error = scoringError(draft)
+  if (error) throw new Error(error)
   const record: RoundRecord = {
     adjustments: adjustments(draft.adjustments),
-    fan: draft.draw ? 0 : Math.max(MIN_FAN, finiteNumber(draft.fan)),
+    fan: draft.draw ? 0 : draft.fan,
     winner: draft.draw ? -1 : draft.winner,
     discarder: draft.draw ? -1 : draft.discarder,
     draw: draft.draw,
     fanIds: [...draft.fanIds],
   }
   const context = fanContextFor(record.fanIds, draft.fanContext)
-  if (context?.flowerWin && !record.draw && record.winner !== record.discarder) {
-    throw new Error('补花成和请选择自摸')
-  }
   if (context) record.fanContext = context
+  if (!record.draw && record.fanIds.length) record.fanResult = { ...reviewFans(record), version: 'MCR-2025/1' }
   if (draft.penalties?.length) {
     record.penalties = clonePenalties(draft.penalties)
     roundChanges(record) // Reject out-of-range amounts before touching a saved hand.

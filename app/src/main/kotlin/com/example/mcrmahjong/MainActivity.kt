@@ -74,12 +74,13 @@ class MainActivity : Activity() {
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+          syncBackNavigation(view.url ?: url)
           if (url.substringBefore('#') == H5_ENTRY_URL) matches.attach(view, Uri.parse(H5_ORIGIN))
           if (accessibility.isTouchExplorationEnabled) syncTouchExploration()
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-          syncBackNavigation(view)
+          syncBackNavigation(url)
           val route = Uri.parse(url).fragment?.substringBefore('?')
           window.statusBarColor = if (route.isNullOrEmpty() || route == "/") {
             HOME_BACKGROUND
@@ -124,9 +125,16 @@ class MainActivity : Activity() {
     webView.loadUrl(H5_ENTRY_URL)
   }
 
-  private fun syncBackNavigation(view: WebView) {
+  private fun isHome(url: String?): Boolean {
+    val route = url?.substringAfter('#', "")?.substringBefore('?')
+    return route.isNullOrEmpty() || route == "/" || route == "/pages/index/index"
+  }
+
+  private fun syncBackNavigation(url: String) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-    if (!view.canGoBack()) {
+    // Hash navigation can leave canGoBack() false until a real touch. Modals
+    // still need Back, including immediately after resuming a game.
+    if (isHome(url)) {
       unregisterBack?.invoke()
       unregisterBack = null
     } else if (unregisterBack == null) {
@@ -138,17 +146,17 @@ class MainActivity : Activity() {
   }
 
   private fun backInPage() {
-    // Dismiss an open export menu before leaving the history page.
-    val current = webView.url
-    webView.evaluateJavascript("window.dispatchEvent(new Event('mcr-back', {cancelable:true}))") { proceed ->
-      if (proceed != "false" && !isDestroyed && webView.url == current && webView.canGoBack()) webView.goBack()
-    }
+    webView.evaluateJavascript(
+      "if(window.dispatchEvent(new Event('mcr-back',{cancelable:true}))){" +
+        "if(history.length>1)history.back();else location.replace('#/');}",
+      null,
+    )
   }
 
   @SuppressLint("GestureBackNavigation") // API 26–32 fallback. API 33+ uses syncBackNavigation.
   @Deprecated("Legacy back button fallback")
   override fun onBackPressed() {
-    if (webView.canGoBack()) {
+    if (!isHome(webView.url)) {
       backInPage()
     } else {
       super.onBackPressed()

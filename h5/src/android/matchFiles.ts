@@ -1,9 +1,12 @@
 import type { MatchRecord } from '../core/matches'
+import type { RosterEntry } from '../core/players'
 import { onDevice, requestFile, type FileRequest } from './native'
 import * as legacy from './storage'
 
 const BATCH = 64
 export type History = { matches: MatchRecord[]; unreadable: number }
+export type MatchHeader = RosterEntry & Pick<MatchRecord, 'id' | 'name' | 'startTime' | 'endTime'>
+export const HISTORY_SIZE = 32
 type FirstPage = (matches: MatchRecord[]) => void
 
 function parseMatch(raw: unknown, id?: string): MatchRecord {
@@ -16,7 +19,7 @@ function parseMatch(raw: unknown, id?: string): MatchRecord {
 export class FileMatches {
   private initialization?: Promise<void>
 
-  constructor(private readonly send: FileRequest) {}
+  constructor(private readonly send: FileRequest, private readonly indexed = onDevice) {}
 
   private async migrate() {
     if (await this.send({ op: 'ready' })) return
@@ -47,6 +50,40 @@ export class FileMatches {
     return count
   }
 
+  async browse(offset = 0, ids?: readonly string[]): Promise<History> {
+    await this.ready()
+    const rows = await this.send(ids ? { op: 'byIds', ids: ids.slice(offset, offset + HISTORY_SIZE) }
+      : { op: 'page', offset, limit: HISTORY_SIZE })
+    if (!Array.isArray(rows)) throw new Error('Could not read history')
+    const matches: MatchRecord[] = []
+    rows.forEach((raw, n) => {
+      try { matches.push(parseMatch(raw, ids?.[offset + n])) } catch { /* Isolated on disk. */ }
+    })
+    return { matches, unreadable: rows.length - matches.length }
+  }
+
+  private async *headerPages() {
+    await this.ready()
+    for (let offset = 0; ; offset += 256) {
+      const rows = await this.send({ op: 'headers', offset })
+      if (!Array.isArray(rows)) throw new Error('Cannot read index')
+      const matches = rows.filter((m): m is MatchHeader => !!m && typeof m.id === 'string' &&
+        Array.isArray(m.names) && m.names.length === 4 && m.names.every((s: unknown) => typeof s === 'string'))
+      yield { matches, unreadable: rows.length - matches.length }
+      if (rows.length < 256) return
+    }
+  }
+
+  async headers() {
+    const matches: MatchHeader[] = []
+    let unreadable = 0
+    for await (const page of this.headerPages()) {
+      matches.push(...page.matches)
+      unreadable += page.unreadable
+    }
+    return { matches, unreadable }
+  }
+
   private async *pages() {
     await this.ready()
     for (let offset = 0; ; offset += BATCH) {
@@ -72,6 +109,17 @@ export class FileMatches {
     return result
   }
 
+  async selectedHistory(ids: readonly string[]): Promise<History> {
+    const result: History = { matches: [], unreadable: 0 }
+    for (let i = 0; i < ids.length; i += HISTORY_SIZE) {
+      const page = await this.browse(i, ids)
+      result.matches.push(...page.matches)
+      result.unreadable += page.unreadable
+    }
+    if (result.matches.length + result.unreadable !== ids.length) throw new Error('History changed')
+    return result
+  }
+
   async loadMatch(id: string): Promise<MatchRecord | undefined> {
     await this.ready()
     const raw = await this.send({ op: 'get', id })
@@ -86,6 +134,20 @@ export class FileMatches {
   }
 
   async selectMatch() {
+    if (this.indexed) {
+      let firstId: string | undefined
+      let waitingId: string | undefined
+      for await (const { matches } of this.headerPages()) {
+        firstId ??= matches[0]?.id
+        waitingId ??= matches.find(m => !m.endTime)?.id
+        const current = matches.find(m => m.startTime > 0 && !m.endTime)
+        if (current) { waitingId = current.id; break }
+      }
+      const id = waitingId ?? firstId
+      // Corrupt or stale cache entries never replace the authoritative files.
+      const game = id && await this.loadMatch(id).catch(() => undefined)
+      if (game) return game
+    }
     let first: MatchRecord | undefined
     let waiting: MatchRecord | undefined
     let errors = 0
@@ -108,10 +170,11 @@ export class FileMatches {
     return { saved, raw }
   }
 
-  async updateMatch(next: MatchRecord, expected: MatchRecord) {
+  async updateMatch(next: MatchRecord, expected: MatchRecord, checkpoint = true) {
     const { saved, raw } = await this.previous(next.id, expected)
     const updated = legacy.mergeMatch(saved, next)
-    await this.send({ op: 'put', raw: JSON.stringify(updated), previous: raw })
+    const text = JSON.stringify(updated)
+    if (text !== raw) await this.send({ op: 'put', raw: text, previous: raw, checkpoint })
     return updated
   }
 
@@ -125,7 +188,17 @@ export class FileMatches {
 const preview = {
   ...legacy,
   history(_firstPage?: FirstPage): History { return { matches: legacy.loadMatches(), unreadable: 0 } },
-  updateMatch(match: MatchRecord) {
+  selectedHistory(ids: readonly string[]): History {
+    const keep = new Set(ids)
+    return { matches: legacy.loadMatches().filter(m => keep.has(m.id)), unreadable: 0 }
+  },
+  headers() { return { matches: legacy.loadMatches(), unreadable: 0 } },
+  browse(offset: number, ids?: readonly string[]) {
+    const all = legacy.loadMatches()
+    const items = ids ? all.filter(m => ids.includes(m.id)) : all
+    return { matches: items.slice(offset, offset + HISTORY_SIZE), unreadable: 0 }
+  },
+  updateMatch(match: MatchRecord, _expected?: MatchRecord, _checkpoint?: boolean) {
     legacy.updateMatch(match)
     return match
   },
