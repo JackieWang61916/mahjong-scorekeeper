@@ -6,6 +6,8 @@
  * uni-app, a server, and a future native wrapper.
  */
 
+import { resolvePatterns } from "./fan-rules.ts";
+
 export type Suit = "m" | "s" | "p" | "z";
 export type TileId = string;
 export type TileInput = TileId | { suit: Suit; rank: number };
@@ -247,8 +249,9 @@ export function validateHand(input: ScoreInput): ValidationResult {
   }
 
   const allTiles = [...concealed, ...meldGroups.flatMap((group) => group.tiles)];
-  if (allTiles.length !== 14) {
-    issues.push({ code: "wrong_tile_count", message: `和牌应有 14 张牌，当前为 ${allTiles.length} 张` });
+  const expectedTiles = 14 + meldGroups.filter((group) => group.type === "kong").length;
+  if (allTiles.length !== expectedTiles || melds.length > 4) {
+    issues.push({ code: "wrong_tile_count", message: `和牌应有 ${expectedTiles} 张牌，当前为 ${allTiles.length} 张` });
   }
   const counts = countTiles(allTiles);
   for (const [id, count] of counts) {
@@ -390,12 +393,29 @@ function isEvenNumbered(tile: Tile): boolean {
   return tile.suit !== "z" && tile.rank % 2 === 0;
 }
 
-function groupIsTerminalOrHonor(group: Group): boolean {
-  return group.tiles.every(isTerminalOrHonor);
-}
-
 function groupIsEvenPung(group: Group): boolean {
   return isPungGroup(group) && group.tiles.every(isEvenNumbered);
+}
+
+// A declared kong has four physical tiles but is one meld. Identify its
+// category before applying the shared kong/concealed-pung limits.
+function declaredKongPatterns(groups: readonly Group[]): PatternResult[] {
+  const kongs = groups.filter(g => g.type === "kong");
+  if (!kongs.length) return [];
+  const hidden = kongs.filter(g => !g.open).length;
+  const found: PatternResult[] = [];
+  if (kongs.length === 4) found.push(makePattern("fourKongs", "四杠", 88, "四副杠"));
+  else if (kongs.length === 3) found.push(makePattern("threeKongs", "三杠", 32, "三副杠"));
+  else if (kongs.length === 2) {
+    if (hidden === 2) found.push(makePattern("twoConcealedKongs", "双暗杠", 6, "两副暗杠"));
+    else if (hidden === 1) found.push(makePattern("mixedKongs", "明暗杠", 5, "一副明杠和一副暗杠"));
+    else found.push(makePattern("twoMeldedKongs", "双明杠", 4, "两副明杠"));
+  } else if (hidden) found.push(makePattern("concealedKong", "暗杠", 2, "一副暗杠"));
+  else found.push(makePattern("meldedKong", "明杠", 1, "一副明杠"));
+  if (hidden === 4) found.push(makePattern("fourConcealedPungs", "四暗刻", 64, "四副暗杠"));
+  if (hidden === 3) found.push(makePattern("threeConcealedPungs", "三暗刻", 16, "三副暗杠"));
+  if (hidden === 2) found.push(makePattern("twoConcealedPungs", "双暗刻", 2, "两副暗杠"));
+  return found;
 }
 
 /**
@@ -423,6 +443,14 @@ export function score(input: ScoreInput, options: { minimumFan?: number } = {}):
   const hasSevenPairs = decompositions.some((decomposition) => decomposition.kind === "sevenPairs");
   const hasThirteenOrphans = decompositions.some((decomposition) => decomposition.kind === "thirteenOrphans");
   const hasAllSameNumberedSuit = tiles.length > 0 && suits.size === 1 && !honors;
+  const ranks = numbered.map((tile) => tile.rank);
+  const shiftedPairs = hasSevenPairs && hasAllSameNumberedSuit && Math.max(...ranks) - Math.min(...ranks) === 6;
+  const winningTile = input.winningTile ? parseTile(input.winningTile) : undefined;
+  // Nine Gates depends on what was held *before* the winning draw or discard.
+  const winningIndex = tiles.findIndex((tile) => winningTile && sameTile(tile, winningTile));
+  const nineGates = hasAllSameNumberedSuit && !input.melds?.length && winningIndex >= 0 &&
+    ranks.filter((_, index) => index !== winningIndex).sort().join("") === "1112345678999";
+  const nineGates258 = nineGates && [2, 5, 8].includes(winningTile!.rank);
   const hasOneNumberedSuitWithHonors = tiles.length > 0 && suits.size === 1 && honors;
   const allSimples = tiles.length > 0 && tiles.every((tile) => tile.suit !== "z" && tile.rank >= 2 && tile.rank <= 8);
   const noHonors = tiles.length > 0 && !honors;
@@ -434,7 +462,8 @@ export function score(input: ScoreInput, options: { minimumFan?: number } = {}):
     ? []
     : decompositions.filter((decomposition) => decomposition.kind === "regular");
   const allPungsDecomposition = regularDecompositions.find((decomposition) => everyGroupIs(decomposition, isPungGroup));
-  const allChowsDecomposition = regularDecompositions.find((decomposition) => everyGroupIs(decomposition, (group) => group.type === "sequence"));
+  const allChowsDecomposition = regularWith(regularDecompositions, (groups, pair) =>
+    groups.every((group) => group.type === "sequence") && pair.tiles[0].suit !== "z");
   const allDoublePungsDecomposition = regularDecompositions.find((decomposition) => {
     if (!everyGroupIs(decomposition, groupIsEvenPung)) return false;
     const pair = decomposition.groups.find((group) => group.type === "pair");
@@ -451,20 +480,26 @@ export function score(input: ScoreInput, options: { minimumFan?: number } = {}):
   const allSmall = tiles.length > 0 && tiles.every((tile) => tile.suit !== "z" && tile.rank <= 3);
   const greaterThanFive = tiles.length > 0 && tiles.every((tile) => tile.suit !== "z" && tile.rank > 5);
   const lessThanFive = tiles.length > 0 && tiles.every((tile) => tile.suit !== "z" && tile.rank < 5);
-  const allTypes = !hasThirteenOrphans && suits.size === 3 && honors;
-  const dragonPungCount = regularDecompositions.reduce((max, decomposition) => Math.max(max, decomposition.groups
-    .filter(isPungGroup)
-    .filter((group) => group.tiles[0]?.suit === "z" && (group.tiles[0]?.rank ?? 0) >= 5)
-    .length), 0);
-  const terminalPungCount = regularDecompositions.reduce((max, decomposition) => Math.max(max, decomposition.groups
-    .filter(isPungGroup)
-    .filter(groupIsTerminalOrHonor).length), 0);
+  const allTypes = !hasThirteenOrphans && suits.size === 3 &&
+    tiles.some(t => t.suit === "z" && t.rank <= 4) && tiles.some(t => t.suit === "z" && t.rank >= 5);
+  // Honors cannot be put in chows, so their membership is independent of
+  // which regular decomposition was chosen for the numbered tiles.
+  const honorsGroups = (regularDecompositions[0]?.groups ?? []).filter(g => g.tiles[0].suit === "z");
+  const dragons = honorsGroups.filter(g => g.tiles[0].rank >= 5);
+  const winds = honorsGroups.filter(g => g.tiles[0].rank <= 4);
+  const dragonPungCount = dragons.filter(isPungGroup).length;
+  const windPungCount = winds.filter(isPungGroup).length;
   const seatWind = input.seatWind ? safeParse(input.seatWind) : undefined;
   const roundWind = input.roundWind ? safeParse(input.roundWind) : undefined;
-  const seatWindPung = seatWind && regularDecompositions.some((decomposition) => decomposition.groups
-    .some((group) => isPungGroup(group) && sameTile(group.tiles[0], seatWind)));
-  const roundWindPung = roundWind && regularDecompositions.some((decomposition) => decomposition.groups
-    .some((group) => isPungGroup(group) && sameTile(group.tiles[0], roundWind)));
+  const seatWindPung = seatWind && winds.some(g => isPungGroup(g) && sameTile(g.tiles[0], seatWind));
+  const roundWindPung = roundWind && winds.some(g => isPungGroup(g) && sameTile(g.tiles[0], roundWind));
+  const terminalPungCount = nineGates ? Number(nineGates258) : regularDecompositions.reduce((max, d) =>
+    Math.max(max, d.groups.filter(g => {
+      if (!isPungGroup(g)) return false;
+      const tile = g.tiles[0];
+      if (tile.suit !== "z") return isTerminalOrHonor(tile);
+      return tile.rank <= 4 && windPungCount < 3 && tile.id !== seatWind?.id && tile.id !== roundWind?.id;
+    }).length), 0);
   const pureStraight = regularDecompositions.some((decomposition) =>
     (["m", "s", "p"] as const).some((suit) => hasSequenceStarts(decomposition, [`${suit}1`, `${suit}4`, `${suit}7`])));
   const mixedStraight = regularDecompositions.some((decomposition) => {
@@ -478,8 +513,10 @@ export function score(input: ScoreInput, options: { minimumFan?: number } = {}):
     }
     return false;
   });
-  const highPatternSuppressesPungs = allDoublePungsDecomposition || allHonors || allTerminals || mixedTerminalsHonors;
 
+  patterns.push(...declaredKongPatterns(regularDecompositions[0]?.groups ?? []));
+  if (shiftedPairs) patterns.push(makePattern("sevenShiftedPairs", "连七对", 88, "同花色连续七个对子"));
+  if (nineGates) patterns.push(makePattern("nineGates", "九莲宝灯", 88, "和牌前同花色 1112345678999"));
   if (hasThirteenOrphans) patterns.push(makePattern("thirteenOrphans", "十三幺", 88, "13 种幺九及字牌齐全，并有一张重复牌"));
   if (hasSevenPairs) patterns.push(makePattern("sevenPairs", "七对", 24, "14 张牌由 7 个对子组成"));
   if (allHonors) patterns.push(makePattern("allHonors", "字一色", 64, "和牌全部由风牌、箭牌组成"));
@@ -491,29 +528,35 @@ export function score(input: ScoreInput, options: { minimumFan?: number } = {}):
   if (allLarge) patterns.push(makePattern("upperTiles", "全大", 24, "和牌只包含 7、8、9"));
   if (allMiddle) patterns.push(makePattern("middleTiles", "全中", 24, "和牌只包含 4、5、6"));
   if (allSmall) patterns.push(makePattern("lowerTiles", "全小", 24, "和牌只包含 1、2、3"));
-  if (greaterThanFive && !allLarge) patterns.push(makePattern("upperFour", "大于五", 12, "和牌全部由 6、7、8、9 组成"));
-  if (lessThanFive && !allSmall) patterns.push(makePattern("lowerFour", "小于五", 12, "和牌全部由 1、2、3、4 组成"));
-  if (allPungsDecomposition && !highPatternSuppressesPungs) patterns.push(makePattern("allPungs", "碰碰和", 6, "四副面子全部为刻子或杠"));
+  if (greaterThanFive) patterns.push(makePattern("upperFour", "大于五", 12, "和牌全部由 6、7、8、9 组成"));
+  if (lessThanFive) patterns.push(makePattern("lowerFour", "小于五", 12, "和牌全部由 1、2、3、4 组成"));
+  if (allPungsDecomposition) patterns.push(makePattern("allPungs", "碰碰和", 6, "四副面子全部为刻子或杠"));
   if (allChowsDecomposition) {
     patterns.push(makePattern("allChows", "平和", 2, "四副面子全部为顺子，雀头为序数牌"));
   }
-  if (dragonPungCount > 0 && !allHonors && !allTerminals) patterns.push(makePattern("dragonPung", "箭刻", dragonPungCount * 2, `${dragonPungCount} 副箭牌刻子或杠`));
-  if (roundWindPung && !allHonors && !allTerminals) patterns.push(makePattern("prevalentWind", "圈风刻", 2, "包含与圈风相同的风牌刻子或杠"));
-  if (seatWindPung && !allHonors && !allTerminals) patterns.push(makePattern("seatWind", "门风刻", 2, "包含与门风相同的风牌刻子或杠"));
-  if (terminalPungCount > 0 && !allHonors && !allTerminals && !mixedTerminalsHonors) patterns.push(makePattern("terminalPung", "幺九刻", terminalPungCount, `${terminalPungCount} 副幺九或字牌刻子/杠`));
+  if (windPungCount === 4) patterns.push(makePattern("bigFourWinds", "大四喜", 88, "四副风刻或杠"));
+  else if (windPungCount === 3 && winds.length === 4) patterns.push(makePattern("littleFourWinds", "小四喜", 64, "三副风刻或杠及风牌将"));
+  else if (windPungCount === 3) patterns.push(makePattern("bigThreeWinds", "三风刻", 12, "三副风刻或杠"));
+  if (dragonPungCount === 3) patterns.push(makePattern("bigThreeDragons", "大三元", 88, "三副箭刻或杠"));
+  else if (dragonPungCount === 2 && dragons.length === 3) patterns.push(makePattern("littleThreeDragons", "小三元", 64, "两副箭刻或杠及箭牌将"));
+  else if (dragonPungCount === 2) patterns.push(makePattern("twoDragonPungs", "双箭刻", 6, "两副箭刻或杠"));
+  else if (dragonPungCount === 1) patterns.push(makePattern("dragonPung", "箭刻", 2, "一副箭刻或杠"));
+  if (roundWindPung) patterns.push(makePattern("prevalentWind", "圈风刻", 2, "包含与圈风相同的风牌刻子或杠"));
+  if (seatWindPung) patterns.push(makePattern("seatWind", "门风刻", 2, "包含与门风相同的风牌刻子或杠"));
+  if (terminalPungCount > 0) patterns.push(makePattern("terminalPung", "幺九刻", terminalPungCount, `${terminalPungCount} 副独立幺九刻或杠`));
   if (allTypes) patterns.push(makePattern("allTypes", "五门齐", 6, "万、条、饼、风牌和箭牌五类牌均出现"));
   if (pureStraight) patterns.push(makePattern("pureStraight", "清龙", 16, "同一花色包含 123、456、789 三副顺子"));
   if (mixedStraight) patterns.push(makePattern("mixedStraight", "花龙", 8, "三种花色分别组成 123、456、789"));
-  if (allSimples && !allDoublePungsDecomposition) patterns.push(makePattern("allSimples", "断幺", 2, "和牌中没有 1、9 和字牌"));
-  if (noHonors && !allTerminals && !mixedTerminalsHonors) patterns.push(makePattern("noHonors", "无字", 1, "和牌中没有风牌、箭牌"));
+  if (allSimples) patterns.push(makePattern("allSimples", "断幺", 2, "和牌中没有 1、9 和字牌"));
+  if (noHonors && !hasAllSameNumberedSuit) patterns.push(makePattern("noHonors", "无字", 1, "和牌中没有风牌、箭牌"));
   if (missingOneSuit && !mixedTerminalsHonors) patterns.push(makePattern("oneVoidedSuit", "缺一门", 1, "序数牌只使用两种花色"));
   if (input.winType === "selfDraw") patterns.push(makePattern("selfDraw", "自摸", 1, "和牌方式为自己摸牌"));
   const flowers = flowerCount(input);
   if (flowers > 0) patterns.push(makePattern("flowerTiles", "花牌", flowers, `计入 ${flowers} 张花牌`));
 
-  const totalFan = patterns.reduce((sum, pattern) => sum + pattern.fan, 0);
-  const explanations = patterns.map((pattern) => `${pattern.name}：${pattern.fan} 番（${pattern.evidence}）`);
-  return { valid: true, meetsMinimum: totalFan >= minimumFan, totalFan, minimumFan, patterns, decompositions, issues: [], explanations };
+  const { effective, total: totalFan } = resolvePatterns(patterns, { nineGates258 });
+  const explanations = effective.map((pattern) => `${pattern.name}：${pattern.fan} 番（${pattern.evidence}）`);
+  return { valid: true, meetsMinimum: totalFan - flowers >= minimumFan, totalFan, minimumFan, patterns: effective, decompositions, issues: [], explanations };
 }
 
 export function tileIdToLabel(value: TileInput): string {

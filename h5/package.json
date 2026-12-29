@@ -1,6 +1,6 @@
 {
   "name": "mcr-mahjong-uniapp",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "Android 国标麻将计分器的 WebView 界面",
   "scripts": {

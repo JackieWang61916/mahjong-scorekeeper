@@ -5,15 +5,17 @@ import BottomNav from '../../components/BottomNav.vue'
 import {
   FAN_GROUPS, MIN_FAN, ROUND_COUNT, WINDS, chaseTable, discardRoundDraft, emptyRound, fanName, formatTimestamp,
   newMatchRecord, openRoundDraft, playerIndexes, recordRound, resetMatchScores, roundLabels, scoreSummary,
-  stageRound, startMatchRecord, toggleRoundFan, validateNames,
+  stageRound, startMatchRecord, suggestRoundFan, toggleRoundFan, validateNames,
   type MatchRecord, type RoundRecord,
 } from '../../core/matches'
 import { hideKeyboard, observeInputViewport, showMessage } from '../../adapters/feedback'
 import { goHome, setPageTitle } from '../../adapters/navigation'
 import { useLanguage } from '../../adapters/language'
 import { fanLabel } from '../../core/fan-labels'
+import { validateFanSelection, type FanContext } from '../../core/fan-validation'
 import { applyPenalty, isWinBlocked, revokePenalty, type Penalty } from '../../core/penalties'
 import HandPanel from './HandPanel.vue'
+import FanDetails from './FanDetails.vue'
 import ScoreInput from '../../android/ScoreInput'
 import { matchStore } from '../../android/matchFiles'
 
@@ -41,6 +43,9 @@ const handDialog = ref<'score' | 'penalty' | 'detail'>()
 const showChaseModal = ref(false)
 const showResetModal = ref(false)
 const draft = ref<RoundRecord>(emptyRound())
+const fanDetails = ref(false)
+const selection = computed(() => validateFanSelection(draft.value.fanIds, draft.value.fanContext))
+const hasConditions = computed(() => Object.values(selection.value.conditions).some(Boolean))
 const roundIndex = ref(0)
 const confirmedHand = computed(() => state.value.records[roundIndex.value])
 const hasDraft = computed(() => !!state.value.roundDrafts?.[roundIndex.value])
@@ -80,6 +85,8 @@ const errorLabels: Record<string, string> = {
   '请按盘序计分': 'Enter the hands in order.',
   '请选择和牌者与点炮者，或勾选荒庄': 'Choose a winner and discarder, or mark a draw.',
   '受罚选手本盘停和': 'The penalized player cannot win this hand.',
+  '补花成和请选择自摸': 'Select self-draw for a win on a replacement flower.',
+  '番种条件无效': 'Invalid fan conditions.',
   '处罚记录无效': 'Invalid penalty entry.',
   '处罚分数超出范围': 'Penalty total is out of range.',
 }
@@ -208,6 +215,7 @@ function canEditRow(index: number) {
 function openScoreEditor(index: number) {
   if (!isStarted.value || (!canEditRow(index) && !state.value.records[index])) return
   draft.value = openRoundDraft(state.value, index)
+  fanDetails.value = false
   roundIndex.value = index
   handDialog.value = 'score'
 }
@@ -277,11 +285,18 @@ function selectWinner(index: number) {
 }
 
 function changeDraw(event: { detail: { value: string[] } }) {
+  fanDetails.value = false
   draft.value.draw = event.detail.value.includes('draw')
 }
 
 function toggleFan(id: number) {
   draft.value = toggleRoundFan(draft.value, id)
+}
+
+function setFanContext(change: FanContext) {
+  const keys = Object.keys(change) as (keyof FanContext)[]
+  if (keys.length && keys.every(key => (draft.value.fanContext?.[key] ?? false) === change[key])) return
+  draft.value = suggestRoundFan(draft.value, change)
 }
 
 async function saveScoreRecord() {
@@ -436,13 +451,30 @@ async function saveScoreRecord() {
         </view>
         <view v-if="draft.draw" class="draw-hint">{{ tr('荒庄不计牌分，仍结算调整和处罚。', 'A draw still counts adjustments and penalties.') }}</view>
 
-        <view class="fan-heading"><text>{{ tr('标记番种', 'Fan patterns') }}</text><text>{{ tr(`已选 ${draft.fanIds.length} 项`, `${draft.fanIds.length} selected`) }}</text></view>
-        <scroll-view class="fan-table" scroll-y>
+        <view class="fan-heading">
+          <template v-if="!draft.draw && selection.normalizedIds.length">
+            <text>{{ tr(`已选 ${selection.normalizedIds.length} 项 · 小计 ${selection.total} 番`, `${selection.normalizedIds.length} selected · ${selection.total} fan`) }}</text>
+            <button class="fan-details-link" :aria-expanded="fanDetails" @tap="fanDetails = !fanDetails">
+              <text v-if="fanDetails">{{ tr('返回番种', 'Back to tags') }}</text>
+              <template v-else>
+                <text v-if="selection.ignoredIds.length">{{ tr(`${selection.ignoredIds.length} 项不计 · `, `${selection.ignoredIds.length} skipped · `) }}</text>
+                <text>{{ hasConditions ? tr('计番条件', 'Options') : tr('计番详情', 'Details') }} ›</text>
+              </template>
+            </button>
+          </template>
+          <template v-else><text>{{ tr('标记番种', 'Fan patterns') }}</text><text>{{ tr(`已选 ${draft.fanIds.length} 项`, `${draft.fanIds.length} selected`) }}</text></template>
+        </view>
+        <scroll-view v-if="fanDetails" class="fan-table" scroll-y>
+          <FanDetails :result="selection" :current="draft.fan" @change="setFanContext" />
+        </scroll-view>
+        <scroll-view v-show="!fanDetails" class="fan-table" scroll-y>
           <view v-for="group in FAN_GROUPS" :key="group.fan" class="fan-group">
             <text class="fan-group-label">{{ group.fan }}{{ tr('番', ' fan') }}</text>
             <view class="fan-group-grid">
               <button v-for="fan in group.items" :key="fan.id" class="fan-option"
-                :class="['fan-length-' + fan.name.length, { selected: draft.fanIds.includes(fan.id) }]"
+                :class="['fan-length-' + fan.name.length, { selected: draft.fanIds.includes(fan.id), excluded: selection.ignoredIds.includes(fan.id) }]"
+                :aria-pressed="draft.fanIds.includes(fan.id)"
+                :aria-label="fanLabel(fan.name, language) + (selection.ignoredIds.includes(fan.id) ? tr('，仅作备注', ', notes only') : '')"
                 :disabled="draft.draw" @tap="toggleFan(fan.id)">
                 {{ fanLabel(fan.name, language) }}
               </button>
@@ -713,7 +745,8 @@ async function saveScoreRecord() {
 .adjust-label { display: flex; align-items: center; justify-content: center; gap: 3px; color: #555; font-size: 11px; }
 .adjust-input { width: 50%; height: 26px; font-size: 12px; }
 .draw-hint { margin-top: 8px; }
-.fan-heading { display: flex; justify-content: space-between; margin: 10px 0 6px; color: #555; font-size: 12px; }
+.fan-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin: 10px 0 6px; color: #555; font-size: 12px; }
+.fan-details-link { flex-shrink: 0; max-width: 52%; margin: -6px 0; padding: 6px 0 6px 4px; color: #303030; background: transparent; font-size: 12px; font-weight: 700; line-height: 1.4; text-align: right; }
 .fan-table { height: 38vh; max-height: 400px; }
 .fan-group { margin-bottom: 7px; }
 .fan-group-label { display: block; margin-bottom: 4px; padding: 4px 7px; border-radius: 5px; color: #393939; background: #eee; font-size: 12px; font-weight: 700; }
@@ -728,6 +761,7 @@ async function saveScoreRecord() {
 .fan-option.fan-length-4 { font-size: 12px; }
 .fan-option.fan-length-5 { font-size: 10px; }
 .fan-option.selected { border-color: #303030; color: #fff; background: #303030; }
+.fan-option.excluded { color: #565656; background: #eee; border: 1px dashed #858585; text-decoration: line-through; }
 .fan-option[disabled], .step-button[disabled] { border-color: #ddd; color: #888; background: #f5f5f5; }
 .chase-table { border: 1px solid #ddd; text-align: center; }
 .chase-header, .chase-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }

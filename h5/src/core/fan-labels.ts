@@ -74,6 +74,21 @@ const englishFanLabels = new Map([
   ['门风刻', 'Seat Wind'],
   ['箭刻', 'Dragon Pung'],
   ['四归一', 'Tile Hog'],
+  ['明暗杠', 'Melded and Concealed Kongs'],
+  ['一般高', 'Pure Double Chow'],
+  ['喜相逢', 'Mixed Double Chow'],
+  ['连六', 'Short Straight'],
+  ['老少副', 'Two Terminal Chows'],
+  ['幺九刻', 'Pung of Terminals or Honors'],
+  ['明杠', 'Melded Kong'],
+  ['缺一门', 'One Voided Suit'],
+  ['无字', 'No Honors'],
+  ['边张', 'Edge Wait'],
+  ['坎张', 'Closed Wait'],
+  ['单钓将', 'Single Wait'],
+  ['自摸', 'Self-Drawn'],
+  ['花牌', 'Flower Tiles'],
+  ['补花成和', 'Win on Flower Replacement'],
 
   ['荒庄', 'Drawn Hand'],
   ['未标记番种', 'No Fan Tagged'],
@@ -82,7 +97,7 @@ const englishFanLabels = new Map([
 export function fanLabel(name: string, language: 'zh' | 'en'): string {
   if (language === 'zh') return name
   return name.split('/').map((label) => {
-    const key = label.trim()
-    return englishFanLabels.get(key) ?? key
+    const [key, count] = label.trim().split('×')
+    return (englishFanLabels.get(key) ?? key) + (count ? ' × ' + count : '')
   }).join(' / ')
 }

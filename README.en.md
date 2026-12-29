@@ -8,6 +8,16 @@ A bilingual Android scorekeeper for four-player Mahjong Competition Rules (MCR) 
 
 [Use the scorekeeper](#use-the-scorekeeper) · [Build and run](#build-and-run) · [Project layout](#project-layout) · [Data and tests](#data-and-tests)
 
+## Android v0.1.7
+
+The hand editor supports 82 fan tags. Dark tags count toward the subtotal. Crossed-out tags stay in the notes. Removing a higher pattern restores any eligible tags. Suggested points start at 8 fan before flowers.
+
+Upper Tiles with Upper Four and Lower Tiles with Lower Four each score 24 fan. Removing the higher tag restores the selected 12-fan tag. Between Pure Triple Chow and Pure Shifted Pungs, the app uses the compatible combination with the higher subtotal. The first selection breaks a tie.
+
+Tap **Details** to review the calculation. **Options** appears when the tags need more information. You can set the flower count, distinguish a win on flower replacement from one on a kong, specify the Nine Gates winning tile, identify a separate terminal or honor pung, or set the number of chows and wait type. A flower tag starts at one flower. The pairwise chow limit assumes four chows unless you select three. Nine Gates adds one terminal pung only for a winning 2, 5, or 8.
+
+Previously confirmed scores and manual entries are preserved. Changing tags or conditions recalculates the suggestion. To apply it to a past hand, open the details, choose **Edit hand**, open **Details** or **Options**, apply the suggested value, and confirm. The picker scores the supplied tags and conditions without validating a complete hand.
+
 ## Android v0.1.6
 
 The app saves each match in its own JSON file. On the first launch after an upgrade, it validates the previous archive and verifies every new file before switching to the new directory. The old archive remains a read-only snapshot. Editing or deleting a match affects only its own file.
@@ -77,7 +87,7 @@ Open the URL printed in the terminal. The browser preview and the Android app us
 | [`h5/src/core/`](h5/src/core/) | Match data model, hand settlement, totals, and rankings |
 | [`h5/src/android/`](h5/src/android/) | Android input, history rendering, storage migration and validation, and Excel reports |
 | [`h5/src/adapters/`](h5/src/adapters/) | Platform storage, navigation, feedback, and language preferences |
-| [`h5/packages/rules-core/`](h5/packages/rules-core/) | Hand analysis library with its own tests |
+| [`h5/packages/rules-core/`](h5/packages/rules-core/) | Fan exclusion rules shared with the hand editor, partial tile recognition and tests |
 
 ## Data and tests
 

@@ -20,8 +20,8 @@ android {
     applicationId = "com.example.mcrmahjong"
     minSdk = 26
     targetSdk = 37
-    versionCode = 7
-    versionName = "0.1.6"
+    versionCode = 8
+    versionName = "0.1.7"
   }
 
   buildTypes {
@@ -65,6 +65,7 @@ val buildH5 by tasks.registering(Exec::class) {
   environment("UNI_OUTPUT_DIR", h5Dist.get().asFile.absolutePath)
   commandLine(npmCommand + listOf("run", "build:h5"))
   inputs.dir(h5Project.dir("src"))
+  inputs.file(h5Project.file("packages/rules-core/src/fan-rules.ts"))
   inputs.files(
     h5Project.file("index.html"),
     h5Project.file("package.json"),

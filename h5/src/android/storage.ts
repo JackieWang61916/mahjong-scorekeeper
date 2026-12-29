@@ -1,4 +1,5 @@
 import { ROUND_COUNT, playerIndexes, readMatchRecord, roundChanges, type MatchRecord, type RoundRecord } from '../core/matches'
+import { validFanContext } from '../core/fan-validation'
 import { isWinBlocked, penaltyTotals, validatePenalties } from '../core/penalties'
 import { emptyMatch, MATCH_STORAGE_KEY } from '../adapters/storage'
 
@@ -21,6 +22,7 @@ function currentRound(row: RoundRecord, draft = false): boolean {
     || (winner !== undefined && !numeric(winner))
     || (discarder !== undefined && !numeric(discarder))
     || (fanIds !== undefined && (!Array.isArray(fanIds) || !fanIds.every(Number.isFinite)))
+    || (row.fanContext !== undefined && !validFanContext(row.fanContext))
     || (adjustments !== undefined && (!Array.isArray(adjustments) || adjustments.length > 4))) invalid()
   if (row.penalties !== undefined) {
     validatePenalties(row.penalties)
@@ -161,7 +163,9 @@ export function mergeMatch(previous: MatchRecord, match: MatchRecord): MatchReco
   return {
     ...previous, ...next,
     roundDrafts: next.roundDrafts,
-    records: next.records.map((row, i) => ({ ...previous.records[i], ...row, penalties: row.penalties })),
+    records: next.records.map((row, i) => ({
+      ...previous.records[i], ...row, penalties: row.penalties, fanContext: row.fanContext,
+    })),
   }
 }
 

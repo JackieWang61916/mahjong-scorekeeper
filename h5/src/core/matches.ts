@@ -1,12 +1,13 @@
-import { FAN_OPTIONS } from './fans'
+import { FAN_BY_ID } from './fans'
+import { MIN_FAN, fanContextFor, validateFanSelection, type FanContext } from './fan-validation'
 import { clonePenalties, isWinBlocked, penaltyTotals, validatePenalties, type Penalty } from './penalties'
 export { FAN_OPTIONS, FAN_GROUPS } from './fans'
+export { MIN_FAN } from './fan-validation'
 
 export const WINDS = ['东', '南', '西', '北']
 const RANKS = ['一', '二', '三', '四']
 export const playerIndexes = [0, 1, 2, 3]
 export const ROUND_COUNT = 16
-export const MIN_FAN = 8
 export const roundLabels = Array.from({ length: ROUND_COUNT }, (_, index) =>
   `${WINDS[Math.floor(index / 4)]}风${WINDS[index % 4]}`)
 
@@ -17,6 +18,7 @@ export type RoundRecord = {
   discarder: number
   draw: boolean
   fanIds: number[]
+  fanContext?: FanContext
   penalties?: Penalty[]
 }
 
@@ -38,6 +40,7 @@ export function emptyRound(): RoundRecord {
 
 export function cloneRecord(record: RoundRecord): RoundRecord {
   const copy = { ...record, adjustments: [...record.adjustments], fanIds: [...record.fanIds] }
+  if (record.fanContext) copy.fanContext = { ...record.fanContext }
   if (record.penalties) copy.penalties = clonePenalties(record.penalties)
   return copy
 }
@@ -80,15 +83,32 @@ export function startMatchRecord(match: MatchRecord, now: number): MatchRecord {
 }
 
 export function toggleRoundFan(record: RoundRecord, id: number): RoundRecord {
-  if (record.draw || !FAN_OPTIONS.some((option) => option.id === id)) return record
+  if (record.draw || !FAN_BY_ID.has(id)) return record
   const fanIds = record.fanIds.includes(id) ? record.fanIds.filter((value) => value !== id) : [...record.fanIds, id]
-  const sum = FAN_OPTIONS.reduce((total, option) => total + (fanIds.includes(option.id) ? option.fan : 0), 0)
-  return { ...record, fanIds, fan: Math.max(MIN_FAN, sum) }
+  return suggestRoundFan({ ...record, fanIds })
+}
+
+// Only an explicit tag or condition edit updates the input. Reading, resuming,
+// confirming and exporting a hand all preserve its recorded or manual value.
+export function suggestRoundFan(record: RoundRecord, change: FanContext = {}): RoundRecord {
+  if (record.draw) return record
+  const next = { ...record.fanContext, ...change }
+  const { context, suggestedFan } = validateFanSelection(record.fanIds, next)
+  const result = { ...record, fan: suggestedFan }
+  if (context) result.fanContext = context
+  else delete result.fanContext
+  return result
 }
 
 export function fanName(record: RoundRecord): string {
   if (record.draw || record.fan <= 0) return '荒庄'
-  const names = record.fanIds.map((id) => FAN_OPTIONS.find((option) => option.id === id)?.name)
+  const names = record.fanIds.map(id => {
+    const name = FAN_BY_ID.get(id)?.name
+    if (id === 81 && record.fanContext?.flowerCount) return name + '×' + record.fanContext.flowerCount
+    return name
+  })
+  if (record.fanContext?.flowerWin) names.push('补花成和')
+  if (record.fanContext?.nineGates258 && !record.fanIds.includes(73)) names.push('幺九刻')
   return names.filter(Boolean).join('/') || '未标记番种'
 }
 
@@ -152,6 +172,11 @@ export function recordRound(match: MatchRecord, index: number, draft: RoundRecor
     draw: draft.draw,
     fanIds: [...draft.fanIds],
   }
+  const context = fanContextFor(record.fanIds, draft.fanContext)
+  if (context?.flowerWin && !record.draw && record.winner !== record.discarder) {
+    throw new Error('补花成和请选择自摸')
+  }
+  if (context) record.fanContext = context
   if (draft.penalties?.length) {
     record.penalties = clonePenalties(draft.penalties)
     roundChanges(record) // Reject out-of-range amounts before touching a saved hand.
